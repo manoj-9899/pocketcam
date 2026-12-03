@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.pocketcam.core.model.CameraResolution
 import com.example.pocketcam.core.model.FpsRange
 import com.example.pocketcam.core.model.LensFacing
+import com.example.pocketcam.data.model.AppThemeMode
 import com.example.pocketcam.data.preferences.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -30,12 +31,19 @@ class SettingsPersistenceTest {
         assertEquals(1920, defaultPrefs.preferredResolution.width)
         assertEquals(1080, defaultPrefs.preferredResolution.height)
         assertTrue(defaultPrefs.keepScreenOn)
+        assertEquals(AppThemeMode.SYSTEM, defaultPrefs.themeMode)
 
         // Update preferences
         repository.updateDefaultLens(LensFacing.FRONT)
         repository.updatePreferredResolution(CameraResolution(1280, 720))
         repository.updatePreferredFps(FpsRange(60, 60))
         repository.updateKeepScreenOn(false)
+        repository.updateThemeMode(AppThemeMode.LIGHT)
+
+        val lightPrefs = repository.preferencesFlow.first()
+        assertEquals(AppThemeMode.LIGHT, lightPrefs.themeMode)
+
+        repository.updateThemeMode(AppThemeMode.DARK)
 
         val updatedPrefs = repository.preferencesFlow.first()
         assertEquals(LensFacing.FRONT, updatedPrefs.defaultLens)
@@ -43,5 +51,6 @@ class SettingsPersistenceTest {
         assertEquals(720, updatedPrefs.preferredResolution.height)
         assertEquals(60, updatedPrefs.preferredFps.max)
         assertEquals(false, updatedPrefs.keepScreenOn)
+        assertEquals(AppThemeMode.DARK, updatedPrefs.themeMode)
     }
 }

@@ -12,6 +12,7 @@ import com.example.pocketcam.core.model.CameraSessionStatus
 import com.example.pocketcam.core.model.FocusMode
 import com.example.pocketcam.core.model.FpsRange
 import com.example.pocketcam.core.model.LensFacing
+import com.example.pocketcam.core.streaming.CameraFrameSource
 import com.example.pocketcam.data.preferences.SettingsRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private val cameraEngine = CameraEngine(application.applicationContext)
     private val settingsRepository = SettingsRepository(application.applicationContext)
 
+    val frameSource: CameraFrameSource
+        get() = cameraEngine.asFrameSource()
+
+    fun setStreamConfigChangeListener(listener: ((CameraResolution, Int) -> Unit)?) {
+        cameraEngine.setStreamConfigChangeListener(listener)
+    }
+
     private val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
@@ -60,6 +68,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val prefs = settingsRepository.preferencesFlow.first()
                 cameraEngine.setTargetLens(prefs.defaultLens)
+                val active = cameraEngine.activeCamera.value
+                if (active != null) {
+                    if (active.supportedResolutions.any { it == prefs.preferredResolution }) {
+                        cameraEngine.setResolution(prefs.preferredResolution)
+                    }
+                    if (active.supportedFpsRanges.any { it == prefs.preferredFps }) {
+                        cameraEngine.setFpsRange(prefs.preferredFps)
+                    }
+                }
                 _uiState.update { it.copy(activeLens = prefs.defaultLens) }
             } catch (e: Exception) {
                 // Default settings used
@@ -142,7 +159,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onSurfaceTextureDestroyed() {
         activeSurfaceTexture = null
-        cameraEngine.stop()
+        cameraEngine.stopPreview()
     }
 
     fun toggleCameraLens() {

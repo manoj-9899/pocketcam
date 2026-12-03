@@ -10,6 +10,8 @@ import com.example.pocketcam.core.model.CameraResolution
 interface CameraFrameSource {
     val currentResolution: CameraResolution
     val targetFps: Int
+    val rotationDegrees: Int
+        get() = 0
 
     /**
      * Obtains the surface intended for preview or encoding consumption.

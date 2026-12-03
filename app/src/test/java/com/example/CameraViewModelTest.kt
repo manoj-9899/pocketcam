@@ -1,7 +1,10 @@
 package com.example
 
 import android.app.Application
+import android.graphics.Matrix
+import android.view.View
 import androidx.test.core.app.ApplicationProvider
+import com.example.pocketcam.core.camera.AutoFitTextureView
 import com.example.pocketcam.core.model.CameraResolution
 import com.example.pocketcam.core.model.CameraSessionStatus
 import com.example.pocketcam.core.model.FocusMode
@@ -106,5 +109,40 @@ class CameraViewModelTest {
         assertFalse(viewModel.uiState.value.isZoomControlVisible)
         viewModel.toggleZoomControl()
         assertTrue(viewModel.uiState.value.isZoomControlVisible)
+    }
+
+    @Test
+    fun cameraViewModel_defaultsTo1080pAnd30Fps() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val viewModel = CameraViewModel(app)
+
+        assertEquals(CameraResolution(1920, 1080), viewModel.uiState.value.currentResolution)
+        assertEquals(FpsRange(30, 30), viewModel.uiState.value.currentFpsRange)
+    }
+
+    @Test
+    fun autoFitTextureView_fillsContainerWithCenterCropTransform() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val view = AutoFitTextureView(app)
+        view.setAspectRatio(1920, 1080, sensorOrientation = 90)
+
+        val widthSpec = View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY)
+        val heightSpec = View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY)
+        view.measure(widthSpec, heightSpec)
+
+        assertEquals(1200, view.measuredWidth)
+        assertEquals(2200, view.measuredHeight)
+
+        view.layout(0, 0, 1200, 2200)
+        view.configureTransform(1200, 2200)
+
+        val matrix = view.getTransform(null)
+        val values = FloatArray(9)
+        matrix.getValues(values)
+        // Portrait screen (1200x2200) vs 9:16 source (1080x1920):
+        // scale = max(1200/1080, 2200/1920) = 2200/1920 (~1.1458)
+        // Expected scaleX = (1080 * 2200 / 1920) / 1200 = 1.03125, scaleY = 1.0
+        assertEquals(1.03125f, values[Matrix.MSCALE_X], 0.005f)
+        assertEquals(1.0f, values[Matrix.MSCALE_Y], 0.005f)
     }
 }

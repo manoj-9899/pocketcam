@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.pocketcam.core.model.CameraResolution
 import com.example.pocketcam.core.model.FpsRange
 import com.example.pocketcam.core.model.LensFacing
+import com.example.pocketcam.data.model.AppThemeMode
 import com.example.pocketcam.data.model.PocketCamPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -29,6 +30,7 @@ class SettingsRepository(private val context: Context) {
         val FPS_MIN = intPreferencesKey("preferred_fps_min")
         val FPS_MAX = intPreferencesKey("preferred_fps_max")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val preferencesFlow: Flow<PocketCamPreferences> = context.pocketCamDataStore.data
@@ -52,12 +54,19 @@ class SettingsRepository(private val context: Context) {
             val fpsMin = preferences[PreferencesKeys.FPS_MIN] ?: 30
             val fpsMax = preferences[PreferencesKeys.FPS_MAX] ?: 30
             val keepScreenOn = preferences[PreferencesKeys.KEEP_SCREEN_ON] ?: true
+            val themeModeName = preferences[PreferencesKeys.THEME_MODE] ?: AppThemeMode.SYSTEM.name
+            val themeMode = try {
+                AppThemeMode.valueOf(themeModeName)
+            } catch (_: Exception) {
+                AppThemeMode.SYSTEM
+            }
 
             PocketCamPreferences(
                 defaultLens = lens,
                 preferredResolution = CameraResolution(width, height),
                 preferredFps = FpsRange(fpsMin, fpsMax),
-                keepScreenOn = keepScreenOn
+                keepScreenOn = keepScreenOn,
+                themeMode = themeMode
             )
         }
 
@@ -84,6 +93,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun updateKeepScreenOn(enabled: Boolean) {
         context.pocketCamDataStore.edit { preferences ->
             preferences[PreferencesKeys.KEEP_SCREEN_ON] = enabled
+        }
+    }
+
+    suspend fun updateThemeMode(mode: AppThemeMode) {
+        context.pocketCamDataStore.edit { preferences ->
+            preferences[PreferencesKeys.THEME_MODE] = mode.name
         }
     }
 }

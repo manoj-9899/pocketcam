@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python & FFmpeg
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run desktop tests
+        working-directory: desktop
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          python3 -m unittest -v test_pocketcam_desktop.py
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Ensure debug.keystore exists for unit tests and debug fallback
+        run: |
+          if [[ ! -f debug.keystore ]]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Run Android unit tests
+        run: gradle :app:testDebugUnitTest --no-daemon --no-configuration-cache
+
+      - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          mkdir -p dist
+          VERSION_TAG="${GITHUB_REF_NAME:-v1.0.0}"
+          CLEAN_VER="${VERSION_TAG#v}"
+          CLEAN_VER="${CLEAN_VER#V}"
+          CORE_VER="${CLEAN_VER%%[-+]*}"
+          IFS='.' read -r MAJ MIN PAT _ <<< "$CORE_VER"
+          MAJ="${MAJ:-1}"; MIN="${MIN:-0}"; PAT="${PAT:-0}"
+          if [[ "$MAJ" =~ ^[0-9]+$ && "$MIN" =~ ^[0-9]+$ && "$PAT" =~ ^[0-9]+$ ]]; then
+            VER_CODE=$(( 10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT ))
+          else
+            VER_CODE=1
+          fi
+          VER_PROPS="-Ppocketcam.versionCode=${VER_CODE} -Ppocketcam.versionName=${CLEAN_VER}"
+
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$STORE_PASSWORD" && -n "$KEY_PASSWORD" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release.jks"
+            KEYSTORE_PATH="${RUNNER_TEMP}/release.jks" \
+              gradle :app:assembleRelease ${VER_PROPS} --no-daemon --no-configuration-cache
+            cp app/build/outputs/apk/release/app-release.apk "dist/PocketCam-${VERSION_TAG}.apk"
+          else
+            echo "::warning::Signing secrets not set; building debug-signed APK instead. Note: random CI debug keys cannot upgrade across releases."
+            gradle :app:assembleDebug ${VER_PROPS} --no-daemon --no-configuration-cache
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/PocketCam-${VERSION_TAG}-debug.apk"
+          fi
+          cp desktop/pocketcam_desktop.py dist/pocketcam_desktop.py
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.apk
+            dist/pocketcam_desktop.py

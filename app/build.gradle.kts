@@ -13,11 +13,14 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
+    val overrideVersionCode = providers.gradleProperty("pocketcam.versionCode").orNull?.toIntOrNull()
+    val overrideVersionName = providers.gradleProperty("pocketcam.versionName").orNull?.takeIf { it.isNotBlank() }
+
     applicationId = "com.aistudio.pocketcam.kxmpzq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = overrideVersionCode ?: 1
+    versionName = overrideVersionName ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -67,7 +70,9 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
-        it.systemProperty("robolectric.dependency.repo.url", "file:///home/appuser/.m2/repository")
+        if (file("/home/appuser/.m2/repository").exists()) {
+          it.systemProperty("robolectric.dependency.repo.url", "file:///home/appuser/.m2/repository")
+        }
       }
     }
   }

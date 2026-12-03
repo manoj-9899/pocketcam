@@ -19,12 +19,14 @@ import android.os.HandlerThread
 import android.util.Log
 import android.util.Range
 import android.view.Surface
+import android.view.WindowManager
 import com.example.pocketcam.core.model.CameraDeviceInfo
 import com.example.pocketcam.core.model.CameraResolution
 import com.example.pocketcam.core.model.CameraSessionStatus
 import com.example.pocketcam.core.model.FocusMode
 import com.example.pocketcam.core.model.FpsRange
 import com.example.pocketcam.core.model.LensFacing
+import com.example.pocketcam.core.streaming.CameraFrameSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,7 +55,11 @@ class CameraEngine(private val context: Context) {
     private var captureSession: CameraCaptureSession? = null
     private var previewRequestBuilder: CaptureRequest.Builder? = null
     private var previewSurface: Surface? = null
+    private var encoderSurface: Surface? = null
     private var currentSurfaceTexture: SurfaceTexture? = null
+    private var streamConfigChangeListener: ((CameraResolution, Int) -> Unit)? = null
+    @Volatile
+    private var sessionGeneration: Long = 0L
 
     private val _status = MutableStateFlow<CameraSessionStatus>(CameraSessionStatus.Uninitialized)
     val status: StateFlow<CameraSessionStatus> = _status.asStateFlow()
@@ -64,7 +70,7 @@ class CameraEngine(private val context: Context) {
     private val _activeCamera = MutableStateFlow<CameraDeviceInfo?>(null)
     val activeCamera: StateFlow<CameraDeviceInfo?> = _activeCamera.asStateFlow()
 
-    private val _currentResolution = MutableStateFlow(CameraResolution(1920, 1080))
+    private val _currentResolution = MutableStateFlow(CameraResolution(1280, 720))
     val currentResolution: StateFlow<CameraResolution> = _currentResolution.asStateFlow()
 
     private val _currentFpsRange = MutableStateFlow(FpsRange(30, 30))
@@ -84,15 +90,111 @@ class CameraEngine(private val context: Context) {
         refreshCapabilities()
     }
 
+    private fun selectDefaultResolution(device: CameraDeviceInfo): CameraResolution {
+        return device.supportedResolutions.firstOrNull { it.width == 1280 && it.height == 720 }
+            ?: device.supportedResolutions.firstOrNull()
+            ?: CameraResolution(1280, 720)
+    }
+
+    private fun selectDefaultFps(device: CameraDeviceInfo): FpsRange {
+        return device.supportedFpsRanges.firstOrNull { it.min == 30 && it.max == 30 }
+            ?: device.supportedFpsRanges.firstOrNull { it.max == 30 }
+            ?: device.supportedFpsRanges.firstOrNull()
+            ?: FpsRange(30, 30)
+    }
+
+    private fun computeStreamRotationDegrees(): Int {
+        val device = _activeCamera.value ?: return 0
+        val displayRotation = try {
+            @Suppress("DEPRECATION")
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            @Suppress("DEPRECATION")
+            wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        } catch (_: Exception) {
+            Surface.ROTATION_0
+        }
+        val displayDegrees = when (displayRotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        return if (device.lensFacing == LensFacing.FRONT) {
+            (device.sensorOrientation + displayDegrees) % 360
+        } else {
+            (device.sensorOrientation - displayDegrees + 360) % 360
+        }
+    }
+
     fun refreshCapabilities() {
         val list = capabilities.discoverAvailableCameras()
         _availableCameras.value = list
         if (_activeCamera.value == null && list.isNotEmpty()) {
             val initial = capabilities.findCameraForLens(targetLens, list) ?: list.first()
             _activeCamera.value = initial
-            initial.supportedResolutions.firstOrNull()?.let { _currentResolution.value = it }
-            initial.supportedFpsRanges.firstOrNull()?.let { _currentFpsRange.value = it }
+            _currentResolution.value = selectDefaultResolution(initial)
+            _currentFpsRange.value = selectDefaultFps(initial)
         }
+    }
+
+    private val frameSourceAdapter = object : CameraFrameSource {
+        override val currentResolution: CameraResolution
+            get() = _currentResolution.value
+
+        override val targetFps: Int
+            get() = _currentFpsRange.value.max
+
+        override val rotationDegrees: Int
+            get() = computeStreamRotationDegrees()
+
+        override fun getPreviewSurface(): Surface? = previewSurface
+
+        override fun attachEncoderSurface(surface: Surface) {
+            this@CameraEngine.attachEncoderSurface(surface)
+        }
+
+        override fun detachEncoderSurface() {
+            this@CameraEngine.detachEncoderSurface()
+        }
+    }
+
+    fun asFrameSource(): CameraFrameSource = frameSourceAdapter
+
+    fun attachEncoderSurface(surface: Surface) {
+        encoderSurface = surface
+        if (cameraDevice != null) {
+            recreateCaptureSession()
+        } else {
+            startBackgroundThread()
+            val handler = backgroundHandler
+            if (handler != null) {
+                handler.post {
+                    if (encoderSurface != null && cameraDevice == null) {
+                        openCamera()
+                    }
+                }
+            } else {
+                openCamera()
+            }
+        }
+    }
+
+    fun detachEncoderSurface() {
+        if (encoderSurface == null) return
+        encoderSurface = null
+        if (currentSurfaceTexture != null) {
+            if (cameraDevice != null) {
+                recreateCaptureSession()
+            }
+        } else {
+            closeCamera()
+            stopBackgroundThread()
+            _status.value = CameraSessionStatus.Uninitialized
+        }
+    }
+
+    fun setStreamConfigChangeListener(listener: ((CameraResolution, Int) -> Unit)?) {
+        streamConfigChangeListener = listener
     }
 
     fun setTargetLens(lens: LensFacing) {
@@ -101,18 +203,29 @@ class CameraEngine(private val context: Context) {
         val target = capabilities.findCameraForLens(lens, _availableCameras.value)
         if (target != null && target != _activeCamera.value) {
             _activeCamera.value = target
-            // Update default resolution and fps for the selected camera
-            target.supportedResolutions.firstOrNull()?.let { _currentResolution.value = it }
-            target.supportedFpsRanges.firstOrNull()?.let { _currentFpsRange.value = it }
+            _currentResolution.value = selectDefaultResolution(target)
+            _currentFpsRange.value = selectDefaultFps(target)
             _zoomRatio.value = 1.0f
-            restartCamera()
+            if (encoderSurface != null && streamConfigChangeListener != null) {
+                encoderSurface = null
+                closeCamera()
+                streamConfigChangeListener?.invoke(_currentResolution.value, _currentFpsRange.value.max)
+            } else {
+                restartCamera()
+            }
         }
     }
 
     fun setResolution(resolution: CameraResolution) {
         if (_currentResolution.value == resolution) return
         _currentResolution.value = resolution
-        restartCamera()
+        if (encoderSurface != null && streamConfigChangeListener != null) {
+            encoderSurface = null
+            closeCamera()
+            streamConfigChangeListener?.invoke(resolution, _currentFpsRange.value.max)
+        } else {
+            restartCamera()
+        }
     }
 
     fun setFpsRange(range: FpsRange) {
@@ -174,10 +287,33 @@ class CameraEngine(private val context: Context) {
     fun start(surfaceTexture: SurfaceTexture) {
         currentSurfaceTexture = surfaceTexture
         startBackgroundThread()
-        openCamera()
+        if (cameraDevice != null) {
+            recreateCaptureSession()
+        } else {
+            val handler = backgroundHandler
+            if (handler != null) {
+                handler.post {
+                    if (currentSurfaceTexture != null && cameraDevice == null) {
+                        openCamera()
+                    }
+                }
+            } else {
+                openCamera()
+            }
+        }
+    }
+
+    fun stopPreview() {
+        currentSurfaceTexture = null
+        if (encoderSurface != null) {
+            recreateCaptureSession()
+        } else {
+            stop()
+        }
     }
 
     fun stop() {
+        sessionGeneration++
         closeCamera()
         stopBackgroundThread()
         currentSurfaceTexture = null
@@ -185,9 +321,32 @@ class CameraEngine(private val context: Context) {
     }
 
     private fun restartCamera() {
-        val texture = currentSurfaceTexture ?: return
+        if (currentSurfaceTexture == null && encoderSurface == null) return
+        sessionGeneration++
         closeCamera()
         openCamera()
+    }
+
+    private fun recreateCaptureSession() {
+        if (cameraDevice == null) return
+        val targetGen = ++sessionGeneration
+        val handler = backgroundHandler
+        if (handler != null) {
+            handler.post {
+                if (targetGen != sessionGeneration || cameraDevice == null) return@post
+                try {
+                    captureSession?.close()
+                    captureSession = null
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error closing previous capture session", e)
+                }
+                previewSurface?.release()
+                previewSurface = null
+                createCameraPreviewSession(targetGen)
+            }
+        } else {
+            createCameraPreviewSession(targetGen)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -200,6 +359,7 @@ class CameraEngine(private val context: Context) {
             }
         }
 
+        val openGen = sessionGeneration
         _status.value = CameraSessionStatus.Starting
 
         try {
@@ -208,11 +368,23 @@ class CameraEngine(private val context: Context) {
                 return
             }
 
+            if (openGen != sessionGeneration || (currentSurfaceTexture == null && encoderSurface == null)) {
+                cameraOpenCloseLock.release()
+                return
+            }
+
             cameraManager.openCamera(target.id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     cameraOpenCloseLock.release()
+                    if (openGen != sessionGeneration || (currentSurfaceTexture == null && encoderSurface == null)) {
+                        try {
+                            camera.close()
+                        } catch (_: Exception) {
+                        }
+                        return
+                    }
                     cameraDevice = camera
-                    createCameraPreviewSession()
+                    createCameraPreviewSession(openGen)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
@@ -248,29 +420,50 @@ class CameraEngine(private val context: Context) {
         }
     }
 
-    private fun createCameraPreviewSession() {
+    private fun createCameraPreviewSession(expectedGen: Long) {
         val device = cameraDevice ?: return
-        val texture = currentSurfaceTexture ?: return
+        if (expectedGen != sessionGeneration) return
+        val texture = currentSurfaceTexture
+        val encodeSurf = encoderSurface
+
+        if (texture == null && encodeSurf == null) return
 
         try {
             val res = _currentResolution.value
-            texture.setDefaultBufferSize(res.width, res.height)
+            val targets = mutableListOf<Surface>()
 
-            val surface = Surface(texture)
-            previewSurface = surface
+            if (texture != null) {
+                texture.setDefaultBufferSize(res.width, res.height)
+                val surface = Surface(texture)
+                previewSurface = surface
+                targets.add(surface)
+            }
+
+            if (encodeSurf != null && encodeSurf.isValid) {
+                targets.add(encodeSurf)
+            }
+
+            if (targets.isEmpty()) return
 
             val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                addTarget(surface)
+                targets.forEach { addTarget(it) }
             }
             previewRequestBuilder = builder
 
             applySettingsToBuilder(builder)
 
+            @Suppress("DEPRECATION")
             device.createCaptureSession(
-                listOf(surface),
+                targets,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
-                        if (cameraDevice == null) return
+                        if (cameraDevice == null || expectedGen != sessionGeneration) {
+                            try {
+                                session.close()
+                            } catch (_: Exception) {
+                            }
+                            return
+                        }
                         captureSession = session
                         try {
                             session.setRepeatingRequest(
@@ -278,18 +471,25 @@ class CameraEngine(private val context: Context) {
                                 captureCallback,
                                 backgroundHandler
                             )
-                            _status.value = CameraSessionStatus.Active(30)
+                            _status.value = CameraSessionStatus.Active(_currentFpsRange.value.max)
                         } catch (e: CameraAccessException) {
                             _status.value = CameraSessionStatus.Error("Failed to start preview stream: ${e.message}")
+                        } catch (e: IllegalStateException) {
+                            Log.w(TAG, "Camera session closed before repeating request started", e)
+                        } catch (e: SecurityException) {
+                            _status.value = CameraSessionStatus.PermissionRequired
                         }
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
+                        if (expectedGen != sessionGeneration) return
                         _status.value = CameraSessionStatus.Error("Camera session configuration failed. Try lower resolution.")
                     }
                 },
                 backgroundHandler
             )
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "CameraDevice closed while creating capture session", e)
         } catch (e: Exception) {
             Log.e(TAG, "Error creating camera preview session", e)
             _status.value = CameraSessionStatus.Error("Could not initialize preview: ${e.message}")
@@ -364,13 +564,23 @@ class CameraEngine(private val context: Context) {
     }
 
     private fun closeCamera() {
+        sessionGeneration++
         try {
             cameraOpenCloseLock.acquire()
-            captureSession?.close()
+            try {
+                captureSession?.close()
+            } catch (_: Exception) {
+            }
             captureSession = null
-            cameraDevice?.close()
+            try {
+                cameraDevice?.close()
+            } catch (_: Exception) {
+            }
             cameraDevice = null
-            previewSurface?.release()
+            try {
+                previewSurface?.release()
+            } catch (_: Exception) {
+            }
             previewSurface = null
             previewRequestBuilder = null
         } catch (e: InterruptedException) {

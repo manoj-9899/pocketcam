@@ -67,34 +67,68 @@ class CameraCapabilities(private val cameraManager: CameraManager) {
     }
 
     private fun extractResolutions(map: StreamConfigurationMap?): List<CameraResolution> {
-        if (map == null) return listOf(CameraResolution(1920, 1080), CameraResolution(1280, 720))
+        val fallback = listOf(
+            CameraResolution(1280, 720),
+            CameraResolution(1920, 1080),
+            CameraResolution(640, 480)
+        )
+        if (map == null) return fallback
 
         val sizes = map.getOutputSizes(SurfaceTexture::class.java)
             ?: map.getOutputSizes(ImageFormat.PRIVATE)
             ?: emptyArray()
 
-        return sizes
+        val allSupported = sizes
             .filter { it.width >= 640 && it.height >= 480 }
             .map { CameraResolution(it.width, it.height) }
             .distinctBy { "${it.width}x${it.height}" }
-            .sortedWith(compareByDescending<CameraResolution> { it.width * it.height }
-                .thenByDescending { it.width })
-            .ifEmpty {
-                listOf(CameraResolution(1920, 1080), CameraResolution(1280, 720))
-            }
+
+        // Keep standard webcam presets simple and low-latency
+        val preferredOrder = listOf(
+            CameraResolution(1280, 720),
+            CameraResolution(1920, 1080),
+            CameraResolution(640, 480)
+        )
+        val presets = preferredOrder.filter { preset ->
+            allSupported.any { it.width == preset.width && it.height == preset.height }
+        }
+        if (presets.isNotEmpty()) return presets
+
+        return allSupported
+            .filter { it.width <= 1920 && it.height <= 1080 }
+            .sortedByDescending { it.width * it.height }
+            .take(3)
+            .ifEmpty { fallback }
     }
 
     private fun extractFpsRanges(characteristics: CameraCharacteristics): List<FpsRange> {
         val ranges: Array<Range<Int>>? = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
         if (ranges == null || ranges.isEmpty()) {
-            return listOf(FpsRange(15, 30), FpsRange(30, 30))
+            return listOf(FpsRange(30, 30), FpsRange(60, 60))
         }
+
+        val fixed = ranges
+            .map { FpsRange(it.lower, it.upper) }
+            .filter { it.min == it.max && it.max in listOf(24, 30, 60) }
+            .distinct()
+            .sortedBy { it.max }
+            .let { list ->
+                // Put 30 FPS first as default, then 60, then 24
+                val thirty = list.filter { it.max == 30 }
+                val sixty = list.filter { it.max == 60 }
+                val twentyFour = list.filter { it.max == 24 }
+                thirty + sixty + twentyFour
+            }
+
+        if (fixed.isNotEmpty()) return fixed
 
         return ranges
             .map { FpsRange(it.lower, it.upper) }
-            .filter { it.max in 15..120 }
+            .filter { it.max in 15..60 }
             .distinct()
-            .sortedWith(compareByDescending<FpsRange> { it.max }.thenByDescending { it.min })
+            .sortedWith(compareByDescending<FpsRange> { it.max == 30 }.thenByDescending { it.max })
+            .take(3)
+            .ifEmpty { listOf(FpsRange(30, 30)) }
     }
 
     private fun extractMaxZoom(characteristics: CameraCharacteristics): Float {

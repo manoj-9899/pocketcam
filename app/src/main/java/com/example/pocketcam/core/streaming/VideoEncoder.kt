@@ -17,7 +17,8 @@ data class EncodedPacket(
     val data: ByteArray,
     val isKeyFrame: Boolean,
     val timestampUs: Long,
-    val flags: Int
+    val flags: Int,
+    val isCodecConfig: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

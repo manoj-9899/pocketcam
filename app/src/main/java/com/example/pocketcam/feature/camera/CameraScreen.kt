@@ -7,7 +7,6 @@ import android.graphics.SurfaceTexture
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -16,10 +15,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,39 +23,34 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Autorenew
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.HighQuality
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -76,16 +66,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -97,27 +87,22 @@ import com.example.pocketcam.core.model.CameraSessionStatus
 import com.example.pocketcam.core.model.FocusMode
 import com.example.pocketcam.core.model.FpsRange
 import com.example.pocketcam.core.model.LensFacing
-import com.example.ui.theme.DarkGraphiteBackground
-import com.example.ui.theme.DeepCharcoalSurface
-import com.example.ui.theme.ElectricCyan
-import com.example.ui.theme.ElectricCyanContainer
-import com.example.ui.theme.StatusReady
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.pocketcam.core.streaming.ConnectionPipelineStatus
+import com.example.ui.theme.PocketCamTheme
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
     onNavigateToSettings: () -> Unit,
+    pipelineStatus: ConnectionPipelineStatus = ConnectionPipelineStatus.StandaloneReady,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketCamTheme.colors
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // Permission launcher
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
@@ -135,7 +120,7 @@ fun CameraScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(DarkGraphiteBackground)
+            .background(colors.canvas)
             .testTag("camera_screen_root")
     ) {
         if (!uiState.isPermissionGranted) {
@@ -145,87 +130,87 @@ fun CameraScreen(
                 }
             )
         } else {
-            // Live Camera Viewfinder with True Aspect Ratio and subtle letterbox
-            CameraViewfinderView(
-                resolution = uiState.currentResolution,
-                onSurfaceAvailable = { surfaceTexture ->
-                    viewModel.onSurfaceTextureAvailable(surfaceTexture)
-                },
-                onSurfaceDestroyed = {
-                    viewModel.onSurfaceTextureDestroyed()
-                },
-                onTapToFocus = { normX, normY, screenX, screenY ->
-                    viewModel.triggerTapToFocus(normX, normY, screenX, screenY)
-                },
-                onPinchZoom = { zoomDelta ->
-                    val newZoom = (uiState.zoomRatio * zoomDelta).coerceIn(1.0f, uiState.maxZoomRatio)
-                    viewModel.setZoom(newZoom)
-                }
-            )
-
-            // Animated Tap-To-Focus Reticle
-            uiState.tapReticlePosition?.let { pos ->
-                FocusReticle(
-                    x = pos.x,
-                    y = pos.y,
-                    modifier = Modifier.fillMaxSize()
+            Column(modifier = Modifier.fillMaxSize()) {
+                CameraTopHudOverlay(
+                    status = uiState.sessionStatus,
+                    pipelineStatus = pipelineStatus,
+                    activeLens = uiState.activeLens,
+                    resolution = uiState.currentResolution,
+                    fpsRange = uiState.currentFpsRange,
+                    onToggleLens = { viewModel.toggleCameraLens() },
+                    modifier = Modifier.fillMaxWidth()
                 )
-            }
 
-            // Top Status & Controls Overlay (HUD)
-            CameraTopHudOverlay(
-                status = uiState.sessionStatus,
-                activeLens = uiState.activeLens,
-                resolution = uiState.currentResolution,
-                fpsRange = uiState.currentFpsRange,
-                onToggleLens = { viewModel.toggleCameraLens() },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            )
-
-            // Right-side floating zoom slider (when visible or toggled)
-            if (uiState.isZoomControlVisible && uiState.maxZoomRatio > 1.0f) {
-                CameraZoomSliderOverlay(
-                    currentZoom = uiState.zoomRatio,
-                    maxZoom = uiState.maxZoomRatio,
-                    onZoomChanged = { viewModel.setZoom(it) },
+                Box(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 16.dp)
-                )
-            }
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(colors.viewfinderBackground)
+                        .clipToBounds()
+                ) {
+                    CameraViewfinderView(
+                        resolution = uiState.currentResolution,
+                        sensorOrientation = uiState.activeCamera?.sensorOrientation ?: 90,
+                        onSurfaceAvailable = { surfaceTexture ->
+                            viewModel.onSurfaceTextureAvailable(surfaceTexture)
+                        },
+                        onSurfaceDestroyed = {
+                            viewModel.onSurfaceTextureDestroyed()
+                        },
+                        onTapToFocus = { normX, normY, screenX, screenY ->
+                            viewModel.triggerTapToFocus(normX, normY, screenX, screenY)
+                        },
+                        onPinchZoom = { zoomDelta ->
+                            val newZoom = (uiState.zoomRatio * zoomDelta).coerceIn(1.0f, uiState.maxZoomRatio)
+                            viewModel.setZoom(newZoom)
+                        }
+                    )
 
-            // Bottom Floating Quick Controls Pill Bar
-            CameraBottomPillBar(
-                resolution = uiState.currentResolution,
-                fpsRange = uiState.currentFpsRange,
-                focusMode = uiState.focusMode,
-                zoomRatio = uiState.zoomRatio,
-                isZoomVisible = uiState.isZoomControlVisible,
-                onOpenResolutionSheet = { viewModel.toggleResolutionSheet(true) },
-                onOpenFpsSheet = { viewModel.toggleFpsSheet(true) },
-                onCycleFocusMode = { viewModel.cycleFocusMode() },
-                onToggleZoom = { viewModel.toggleZoomControl() },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 16.dp)
-            )
+                    uiState.tapReticlePosition?.let { pos ->
+                        FocusReticle(
+                            x = pos.x,
+                            y = pos.y,
+                            reticleColor = colors.reticle,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-            // Camera error overlay if needed
-            val status = uiState.sessionStatus
-            if (status is CameraSessionStatus.Error) {
-                CameraErrorOverlay(
-                    message = status.message,
-                    onRetry = { viewModel.retryCamera() },
-                    modifier = Modifier.align(Alignment.Center)
+                    if (uiState.isZoomControlVisible && uiState.maxZoomRatio > 1.0f) {
+                        CameraZoomSliderOverlay(
+                            currentZoom = uiState.zoomRatio,
+                            maxZoom = uiState.maxZoomRatio,
+                            onZoomChanged = { viewModel.setZoom(it) },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 14.dp)
+                        )
+                    }
+
+                    val status = uiState.sessionStatus
+                    if (status is CameraSessionStatus.Error) {
+                        CameraErrorOverlay(
+                            message = status.message,
+                            onRetry = { viewModel.retryCamera() },
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                }
+
+                CameraBottomPillBar(
+                    resolution = uiState.currentResolution,
+                    fpsRange = uiState.currentFpsRange,
+                    focusMode = uiState.focusMode,
+                    zoomRatio = uiState.zoomRatio,
+                    isZoomVisible = uiState.isZoomControlVisible,
+                    onOpenResolutionSheet = { viewModel.toggleResolutionSheet(true) },
+                    onOpenFpsSheet = { viewModel.toggleFpsSheet(true) },
+                    onCycleFocusMode = { viewModel.cycleFocusMode() },
+                    onToggleZoom = { viewModel.toggleZoomControl() },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
 
-        // Resolution Selection Bottom Sheet
         if (uiState.isResolutionSheetOpen) {
             ResolutionBottomSheet(
                 current = uiState.currentResolution,
@@ -235,7 +220,6 @@ fun CameraScreen(
             )
         }
 
-        // FPS Selection Bottom Sheet
         if (uiState.isFpsSheetOpen) {
             FpsBottomSheet(
                 current = uiState.currentFpsRange,
@@ -250,6 +234,7 @@ fun CameraScreen(
 @Composable
 fun CameraViewfinderView(
     resolution: CameraResolution,
+    sensorOrientation: Int,
     onSurfaceAvailable: (SurfaceTexture) -> Unit,
     onSurfaceDestroyed: () -> Unit,
     onTapToFocus: (Float, Float, Float, Float) -> Unit,
@@ -258,6 +243,7 @@ fun CameraViewfinderView(
 ) {
     var viewWidth by remember { mutableStateOf(1) }
     var viewHeight by remember { mutableStateOf(1) }
+    val orientation = LocalConfiguration.current.orientation
 
     Box(
         modifier = modifier
@@ -279,17 +265,19 @@ fun CameraViewfinderView(
         AndroidView(
             factory = { ctx ->
                 AutoFitTextureView(ctx).apply {
-                    setAspectRatio(resolution.width, resolution.height)
+                    setAspectRatio(resolution.width, resolution.height, sensorOrientation)
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
                             viewWidth = w
                             viewHeight = h
+                            configureTransform(w, h)
                             onSurfaceAvailable(st)
                         }
 
                         override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
                             viewWidth = w
                             viewHeight = h
+                            configureTransform(w, h)
                         }
 
                         override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
@@ -302,7 +290,13 @@ fun CameraViewfinderView(
                 }
             },
             update = { textureView ->
-                textureView.setAspectRatio(resolution.width, resolution.height)
+                // Trigger re-transform when Compose configuration orientation changes
+                @Suppress("UNUSED_EXPRESSION")
+                orientation
+                textureView.setAspectRatio(resolution.width, resolution.height, sensorOrientation)
+                val w = if (textureView.width > 0) textureView.width else viewWidth
+                val h = if (textureView.height > 0) textureView.height else viewHeight
+                textureView.configureTransform(w, h)
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -314,12 +308,15 @@ fun CameraViewfinderView(
 @Composable
 fun CameraTopHudOverlay(
     status: CameraSessionStatus,
+    pipelineStatus: ConnectionPipelineStatus = ConnectionPipelineStatus.StandaloneReady,
     activeLens: LensFacing,
     resolution: CameraResolution,
     fpsRange: FpsRange,
     onToggleLens: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketCamTheme.colors
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val infiniteTransition = rememberInfiniteTransition(label = "pulse_led")
     val ledAlpha by infiniteTransition.animateFloat(
         initialValue = 0.4f,
@@ -331,88 +328,125 @@ fun CameraTopHudOverlay(
         label = "pulse_alpha"
     )
 
-    Row(
+    Surface(
+        color = colors.surface,
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(DeepCharcoalSurface.copy(alpha = 0.85f))
-            .border(1.dp, Color(0xFF2C3440), RoundedCornerShape(24.dp))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Status Badge Pill
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF14171E))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when (status) {
-                            is CameraSessionStatus.Active -> StatusReady.copy(alpha = ledAlpha)
-                            is CameraSessionStatus.Starting -> Color(0xFFFFB300)
-                            is CameraSessionStatus.Error -> Color(0xFFFF5252)
-                            else -> Color(0xFF677385)
-                        }
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = if (isLandscape) 6.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.canvas)
+                            .border(1.dp, colors.border, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        pipelineStatus is ConnectionPipelineStatus.Streaming ->
+                                            colors.signal.copy(alpha = ledAlpha)
+                                        pipelineStatus is ConnectionPipelineStatus.Searching -> colors.amber
+                                        status is CameraSessionStatus.Active -> colors.emerald.copy(alpha = ledAlpha)
+                                        status is CameraSessionStatus.Starting -> colors.amber
+                                        status is CameraSessionStatus.Error -> colors.error
+                                        else -> colors.inkTertiary
+                                    }
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = when {
+                                pipelineStatus is ConnectionPipelineStatus.Streaming -> "LIVE STREAM"
+                                pipelineStatus is ConnectionPipelineStatus.Searching -> "CONNECTING"
+                                status is CameraSessionStatus.Active -> "READY"
+                                status is CameraSessionStatus.Starting -> "STARTING"
+                                status is CameraSessionStatus.Error -> "ERROR"
+                                else -> "OFFLINE"
+                            },
+                            color = colors.inkPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
+                    Text(
+                        text = "${resolution.shortLabel} • ${fpsRange.shortLabel}",
+                        color = colors.inkSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace
                     )
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = when (status) {
-                    is CameraSessionStatus.Active -> "STANDALONE READY"
-                    is CameraSessionStatus.Starting -> "INITIALIZING..."
-                    is CameraSessionStatus.Error -> "SENSOR ERROR"
-                    else -> "OFFLINE"
-                },
-                color = TextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
-        }
+                }
 
-        // Resolution & FPS Pill
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.recessed)
+                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                        .clickable(onClick = onToggleLens)
+                        .padding(3.dp)
+                        .testTag("switch_lens_button"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LensRockerSegment(
+                        label = "Rear",
+                        selected = activeLens == LensFacing.BACK
+                    )
+                    LensRockerSegment(
+                        label = "Front",
+                        selected = activeLens == LensFacing.FRONT
+                    )
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
+        }
+    }
+}
+
+@Composable
+private fun LensRockerSegment(
+    label: String,
+    selected: Boolean
+) {
+    val colors = PocketCamTheme.colors
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (selected) colors.surface else Color.Transparent)
+            .then(
+                if (selected) Modifier.border(1.dp, colors.border, RoundedCornerShape(7.dp)) else Modifier
+            )
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
         Text(
-            text = "${resolution.shortLabel} • ${fpsRange.shortLabel}",
-            color = ElectricCyan,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            text = label,
+            color = if (selected) colors.inkPrimary else colors.inkSecondary,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontFamily = FontFamily.Monospace
         )
-
-        // Lens switch button
-        FilledTonalButton(
-            onClick = onToggleLens,
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = Color(0xFF202632),
-                contentColor = TextPrimary
-            ),
-            shape = RoundedCornerShape(16.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-            modifier = Modifier
-                .height(34.dp)
-                .testTag("switch_lens_button")
-        ) {
-            Icon(
-                imageVector = Icons.Default.Cameraswitch,
-                contentDescription = "Switch Camera Lens",
-                modifier = Modifier.size(16.dp),
-                tint = ElectricCyan
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = if (activeLens == LensFacing.BACK) "REAR" else "FRONT",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
-        }
     }
 }
 
@@ -429,90 +463,110 @@ fun CameraBottomPillBar(
     onToggleZoom: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketCamTheme.colors
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(28.dp))
-            .border(1.dp, Color(0xFF333B47), RoundedCornerShape(28.dp)),
-        color = DeepCharcoalSurface.copy(alpha = 0.88f),
-        tonalElevation = 6.dp
+        modifier = modifier,
+        color = colors.surface
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+            )
         ) {
-            // Resolution Button
-            PillControlButton(
-                icon = Icons.Default.HighQuality,
-                label = resolution.shortLabel,
-                isSelected = false,
-                onClick = onOpenResolutionSheet,
-                testTag = "resolution_pill_button"
-            )
-
-            // FPS Button
-            PillControlButton(
-                icon = Icons.Default.Speed,
-                label = fpsRange.shortLabel,
-                isSelected = false,
-                onClick = onOpenFpsSheet,
-                testTag = "fps_pill_button"
-            )
-
-            // Autofocus Button
-            PillControlButton(
-                icon = Icons.Default.CenterFocusStrong,
-                label = when (focusMode) {
-                    FocusMode.CONTINUOUS_VIDEO -> "AF-C"
-                    FocusMode.AUTO -> "AF-A"
-                    FocusMode.LOCKED -> "MF"
-                },
-                isSelected = focusMode != FocusMode.LOCKED,
-                onClick = onCycleFocusMode,
-                testTag = "focus_pill_button"
-            )
-
-            // Zoom Button
-            PillControlButton(
-                icon = Icons.Default.ZoomIn,
-                label = String.format("%.1fx", zoomRatio),
-                isSelected = isZoomVisible || zoomRatio > 1.0f,
-                onClick = onToggleZoom,
-                testTag = "zoom_pill_button"
-            )
+            HorizontalDivider(thickness = 1.dp, color = colors.border)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = if (isLandscape) 4.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioReadoutCell(
+                    label = "RES",
+                    value = resolution.shortLabel,
+                    valueColor = colors.inkPrimary,
+                    onClick = onOpenResolutionSheet,
+                    testTag = "resolution_pill_button",
+                    modifier = Modifier.weight(1f)
+                )
+                DockDivider()
+                StudioReadoutCell(
+                    label = "FPS",
+                    value = fpsRange.shortLabel,
+                    valueColor = colors.inkPrimary,
+                    onClick = onOpenFpsSheet,
+                    testTag = "fps_pill_button",
+                    modifier = Modifier.weight(1f)
+                )
+                DockDivider()
+                StudioReadoutCell(
+                    label = "FOCUS",
+                    value = when (focusMode) {
+                        FocusMode.CONTINUOUS_VIDEO -> "AF-C"
+                        FocusMode.AUTO -> "AF-A"
+                        FocusMode.LOCKED -> "MF"
+                    },
+                    valueColor = if (focusMode != FocusMode.LOCKED) colors.accent else colors.signal,
+                    onClick = onCycleFocusMode,
+                    testTag = "focus_pill_button",
+                    modifier = Modifier.weight(1f)
+                )
+                DockDivider()
+                StudioReadoutCell(
+                    label = "ZOOM",
+                    value = String.format(Locale.US, "%.1fx", zoomRatio),
+                    valueColor = if (isZoomVisible || zoomRatio > 1.0f) colors.accent else colors.inkPrimary,
+                    onClick = onToggleZoom,
+                    testTag = "zoom_pill_button",
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
 
 @Composable
-fun PillControlButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    Row(
+private fun DockDivider() {
+    val colors = PocketCamTheme.colors
+    Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (isSelected) ElectricCyanContainer else Color(0xFF1E242E))
+            .width(1.dp)
+            .height(28.dp)
+            .background(colors.border)
+    )
+}
+
+@Composable
+fun StudioReadoutCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val colors = PocketCamTheme.colors
+    Column(
+        modifier = modifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(vertical = 4.dp, horizontal = 4.dp)
             .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (isSelected) ElectricCyan else TextSecondary,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = label,
-            color = if (isSelected) ElectricCyan else TextPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            color = colors.inkTertiary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.8.sp,
+            fontFamily = FontFamily.Monospace
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace
         )
     }
@@ -525,27 +579,28 @@ fun CameraZoomSliderOverlay(
     onZoomChanged: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketCamTheme.colors
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, Color(0xFF333B47), RoundedCornerShape(20.dp)),
-        color = DeepCharcoalSurface.copy(alpha = 0.9f)
+            .clip(RoundedCornerShape(18.dp))
+            .border(1.dp, colors.border, RoundedCornerShape(18.dp)),
+        color = colors.surface.copy(alpha = 0.94f),
+        shadowElevation = 6.dp
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = String.format("%.1fx", currentZoom),
-                color = ElectricCyan,
-                fontSize = 13.sp,
+                text = String.format(Locale.US, "%.1fx", currentZoom),
+                color = colors.accent,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Quick 1x / 2x jump pills
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 ZoomQuickPill(label = "1x", isCurrent = currentZoom <= 1.05f) {
                     onZoomChanged(1.0f)
@@ -564,12 +619,12 @@ fun CameraZoomSliderOverlay(
                 onValueChange = onZoomChanged,
                 valueRange = 1.0f..maxZoom,
                 colors = SliderDefaults.colors(
-                    thumbColor = ElectricCyan,
-                    activeTrackColor = ElectricCyan,
-                    inactiveTrackColor = Color(0xFF2C3440)
+                    thumbColor = colors.accent,
+                    activeTrackColor = colors.accent,
+                    inactiveTrackColor = colors.recessed
                 ),
                 modifier = Modifier
-                    .width(160.dp)
+                    .width(150.dp)
                     .testTag("zoom_slider")
             )
         }
@@ -582,19 +637,25 @@ fun ZoomQuickPill(
     isCurrent: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = PocketCamTheme.colors
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrent) ElectricCyan else Color(0xFF202632))
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isCurrent) colors.accent else colors.recessed)
+            .border(
+                1.dp,
+                if (isCurrent) colors.accent else colors.border,
+                RoundedCornerShape(8.dp)
+            )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = if (isCurrent) Color(0xFF00363D) else TextPrimary,
+            color = if (isCurrent) colors.onAccent else colors.inkPrimary,
             fontFamily = FontFamily.Monospace
         )
     }
@@ -604,6 +665,7 @@ fun ZoomQuickPill(
 fun FocusReticle(
     x: Float,
     y: Float,
+    reticleColor: Color = Color(0xFF2DD4BF),
     modifier: Modifier = Modifier
 ) {
     val reticleSize = remember { Animatable(100f) }
@@ -621,25 +683,20 @@ fun FocusReticle(
         val half = currentSize / 2f
         val strokeWidth = 2.dp.toPx()
         val cornerLength = 14.dp.toPx()
-        val color = ElectricCyan.copy(alpha = reticleAlpha.value)
+        val color = reticleColor.copy(alpha = reticleAlpha.value)
 
-        // Top-Left corner
         drawLine(color, Offset(x - half, y - half), Offset(x - half + cornerLength, y - half), strokeWidth)
         drawLine(color, Offset(x - half, y - half), Offset(x - half, y - half + cornerLength), strokeWidth)
 
-        // Top-Right corner
         drawLine(color, Offset(x + half, y - half), Offset(x + half - cornerLength, y - half), strokeWidth)
         drawLine(color, Offset(x + half, y - half), Offset(x + half, y - half + cornerLength), strokeWidth)
 
-        // Bottom-Left corner
         drawLine(color, Offset(x - half, y + half), Offset(x - half + cornerLength, y + half), strokeWidth)
         drawLine(color, Offset(x - half, y + half), Offset(x - half, y + half - cornerLength), strokeWidth)
 
-        // Bottom-Right corner
         drawLine(color, Offset(x + half, y + half), Offset(x + half - cornerLength, y + half), strokeWidth)
         drawLine(color, Offset(x + half, y + half), Offset(x + half, y + half - cornerLength), strokeWidth)
 
-        // Center dot
         drawCircle(color, radius = 3.dp.toPx(), center = Offset(x, y))
     }
 }
@@ -649,19 +706,20 @@ fun CameraPermissionRequiredView(
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketCamTheme.colors
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(colors.canvas)
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .border(1.dp, Color(0xFF333B47), RoundedCornerShape(24.dp)),
-            color = DeepCharcoalSurface,
-            tonalElevation = 8.dp
+                .clip(RoundedCornerShape(20.dp))
+                .border(1.dp, colors.border, RoundedCornerShape(20.dp)),
+            color = colors.surface
         ) {
             Column(
                 modifier = Modifier.padding(28.dp),
@@ -669,16 +727,17 @@ fun CameraPermissionRequiredView(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(ElectricCyanContainer),
+                        .size(60.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(colors.accentContainer)
+                        .border(1.dp, colors.accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Videocam,
                         contentDescription = "Camera Permission",
-                        tint = ElectricCyan,
-                        modifier = Modifier.size(32.dp)
+                        tint = colors.accent,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
 
@@ -686,18 +745,19 @@ fun CameraPermissionRequiredView(
 
                 Text(
                     text = "Camera Permission Required",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary,
+                    color = colors.inkPrimary,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "PocketCam uses native Camera2 hardware access to capture high-definition webcam footage for your Linux desktop computer. Camera access is never sent to the cloud.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    text = "PocketCam uses native Camera2 hardware access to stream video locally to your Linux computer. Video never leaves your network.",
+                    color = colors.inkSecondary,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -705,10 +765,10 @@ fun CameraPermissionRequiredView(
                 Button(
                     onClick = onRequestPermission,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricCyan,
-                        contentColor = Color(0xFF00363D)
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
                     ),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -717,7 +777,7 @@ fun CameraPermissionRequiredView(
                     Text(
                         text = "Grant Camera Permission",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 14.sp
                     )
                 }
             }
@@ -731,30 +791,31 @@ fun CameraErrorOverlay(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = PocketCamTheme.colors
     Surface(
         modifier = modifier
             .padding(24.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .border(1.dp, Color(0xFFFF5252).copy(alpha = 0.5f), RoundedCornerShape(20.dp)),
-        color = DeepCharcoalSurface.copy(alpha = 0.95f),
-        tonalElevation = 10.dp
+            .clip(RoundedCornerShape(18.dp))
+            .border(1.dp, colors.errorBorder, RoundedCornerShape(18.dp)),
+        color = colors.surface,
+        shadowElevation = 8.dp
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = Icons.Default.Warning,
                 contentDescription = "Camera Error",
-                tint = Color(0xFFFF5252),
-                modifier = Modifier.size(36.dp)
+                tint = colors.signal,
+                modifier = Modifier.size(32.dp)
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Text(
                 text = "Camera Unavailable",
-                color = TextPrimary,
+                color = colors.inkPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp
             )
@@ -763,9 +824,9 @@ fun CameraErrorOverlay(
 
             Text(
                 text = message,
-                color = TextSecondary,
+                color = colors.inkSecondary,
                 fontSize = 13.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                textAlign = TextAlign.Center
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -773,14 +834,12 @@ fun CameraErrorOverlay(
             Button(
                 onClick = onRetry,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ElectricCyan,
-                    contentColor = Color(0xFF00363D)
+                    containerColor = colors.accent,
+                    contentColor = colors.onAccent
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.testTag("retry_camera_button")
             ) {
-                Icon(Icons.Default.Autorenew, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
                 Text("Retry Camera", fontWeight = FontWeight.Bold)
             }
         }
@@ -795,10 +854,11 @@ fun ResolutionBottomSheet(
     onSelect: (CameraResolution) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = PocketCamTheme.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(),
-        containerColor = DeepCharcoalSurface
+        containerColor = colors.surface
     ) {
         Column(
             modifier = Modifier
@@ -806,21 +866,21 @@ fun ResolutionBottomSheet(
                 .fillMaxWidth()
         ) {
             Text(
-                text = "Supported Resolutions",
-                color = TextPrimary,
+                text = "Output Resolution",
+                color = colors.inkPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp
             )
             Text(
-                text = "Extracted directly from device Camera2 characteristics",
-                color = TextSecondary,
+                text = "Select hardware capture & H.264 stream size",
+                color = colors.inkSecondary,
                 fontSize = 12.sp
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
             LazyColumn(
-                modifier = Modifier.height(280.dp),
+                modifier = Modifier.height(220.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(supported) { res ->
@@ -828,8 +888,13 @@ fun ResolutionBottomSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) ElectricCyanContainer else Color(0xFF1E232B))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) colors.accentContainer else colors.canvas)
+                            .border(
+                                1.dp,
+                                if (isSelected) colors.accent else colors.border,
+                                RoundedCornerShape(12.dp)
+                            )
                             .clickable { onSelect(res) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -838,21 +903,22 @@ fun ResolutionBottomSheet(
                         Column {
                             Text(
                                 text = res.label,
-                                color = if (isSelected) ElectricCyan else TextPrimary,
+                                color = if (isSelected) colors.accent else colors.inkPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = "Aspect Ratio: ${String.format("%.2f:1", res.aspectRatio)}",
-                                color = TextSecondary,
-                                fontSize = 11.sp
+                                text = String.format(Locale.US, "Aspect Ratio %.2f:1", res.aspectRatio),
+                                color = colors.inkSecondary,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace
                             )
                         }
                         if (isSelected) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = ElectricCyan,
+                                tint = colors.accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -872,10 +938,11 @@ fun FpsBottomSheet(
     onSelect: (FpsRange) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = PocketCamTheme.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(),
-        containerColor = DeepCharcoalSurface
+        containerColor = colors.surface
     ) {
         Column(
             modifier = Modifier
@@ -883,21 +950,21 @@ fun FpsBottomSheet(
                 .fillMaxWidth()
         ) {
             Text(
-                text = "Supported Frame Rates",
-                color = TextPrimary,
+                text = "Frame Rate",
+                color = colors.inkPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp
             )
             Text(
-                text = "Hardware AE target FPS ranges",
-                color = TextSecondary,
+                text = "Hardware AE target cadence",
+                color = colors.inkSecondary,
                 fontSize = 12.sp
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
             LazyColumn(
-                modifier = Modifier.height(220.dp),
+                modifier = Modifier.height(200.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(supported) { fps ->
@@ -905,8 +972,13 @@ fun FpsBottomSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (isSelected) ElectricCyanContainer else Color(0xFF1E232B))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) colors.accentContainer else colors.canvas)
+                            .border(
+                                1.dp,
+                                if (isSelected) colors.accent else colors.border,
+                                RoundedCornerShape(12.dp)
+                            )
                             .clickable { onSelect(fps) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -914,7 +986,7 @@ fun FpsBottomSheet(
                     ) {
                         Text(
                             text = fps.label,
-                            color = if (isSelected) ElectricCyan else TextPrimary,
+                            color = if (isSelected) colors.accent else colors.inkPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
                             fontFamily = FontFamily.Monospace
@@ -923,7 +995,7 @@ fun FpsBottomSheet(
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = "Selected",
-                                tint = ElectricCyan,
+                                tint = colors.accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
