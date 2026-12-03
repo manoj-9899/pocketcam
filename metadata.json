@@ -1,0 +1,6 @@
+{
+  "name": "PocketCam",
+  "description": "Turns your Android device into a high-performance webcam for Linux desktop computers with Camera2 controls and hardware-accelerated video streaming.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
