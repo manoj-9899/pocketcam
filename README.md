@@ -1,198 +1,176 @@
 # PocketCam
 
-Turn your Android smartphone into a low-latency, high-definition Linux webcam (`/dev/video20`) over **USB** or **Wi-Fi** — completely local, with zero cloud servers or telemetry.
+**Open-source Android-to-Linux virtual webcam — fast, private, and ready to use.**
 
-PocketCam captures hardware video via Android **Camera2**, encodes hardware **H.264/AVC** frames with **MediaCodec**, and feeds a persistent **V4L2** (`v4l2loopback`) virtual webcam on Linux so apps like **Zoom, Google Meet, OBS Studio, Discord, and Chromium** never drop frames even when you switch lenses (`Rear ↔ Front`) or change resolution (`1080p ↔ 720p`).
+Turn any Android phone into a high-definition Linux webcam (`/dev/video20`) over **Wi-Fi (QR scan)** or **USB cable**. Video is encoded using your phone's hardware **H.264** encoder and streamed locally directly to your laptop — **no accounts, no cloud servers, and zero telemetry**.
+
+[![Latest Release](https://img.shields.io/github/v/release/manoj-9899/pocketcam?label=Download%20APK&color=0C7377)](https://github.com/manoj-9899/pocketcam/releases/latest)
+[![CI](https://github.com/manoj-9899/pocketcam/actions/workflows/ci.yml/badge.svg)](https://github.com/manoj-9899/pocketcam/actions/workflows/ci.yml)
 
 ---
 
-## Quick Start
+## Download the Android App
 
-### 1. Install on Any Linux Machine (Single Command)
+- **Latest Release Page**: [**Download PocketCam APK (GitHub Releases)**](https://github.com/manoj-9899/pocketcam/releases/latest)
+- **Direct APK Download (`v1.2.0`)**: [**`PocketCam-v1.2.0.apk`**](https://github.com/manoj-9899/pocketcam/releases/download/v1.2.0/PocketCam-v1.2.0.apk)
 
-Run this in your terminal on **Ubuntu / Debian / Pop!\_OS, Fedora, Arch / Manjaro, or openSUSE**:
+**How to install on Android:**
+1. Tap the download link above on your phone and open the `.apk` file.
+2. If asked, allow **Install unknown apps** for your browser (and tap **Install anyway** if Play Protect asks).
+3. Future updates install directly inside the app via **Settings → Check for Updates**.
+
+*(Prefer USB from Linux? Once the desktop tool is installed below, plug in your phone with USB Debugging enabled and run `pocketcam update-phone`.)*
+
+---
+
+## Quick Start (3 Easy Steps)
+
+### Step 1 — Install on Any Linux Laptop (1 Command)
+Works on **Ubuntu / Debian / Pop!\_OS / Mint, Fedora, Arch / Manjaro, and openSUSE**:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/manoj-9899/pocketcam/main/desktop/install.sh | bash
 ```
 
-What this does automatically:
-- Detects your Linux distro and installs `python3`, `tkinter`, `ffmpeg`, `v4l2loopback`, and `adb`.
-- Installs the **PocketCam** app icon into your Linux Applications menu **and** the `pocketcam` CLI into `~/.local/bin/pocketcam`.
+This installs `python3`, `tkinter`, `ffmpeg`, `v4l2loopback`, and `adb`, adds the **PocketCam** app to your Applications menu, and installs the `pocketcam` CLI.
 
-Verify everything is ready:
+### Step 2 — Open PocketCam on Your Laptop
+- Press **Super** (Windows key), search **PocketCam**, and open **PocketCam Studio** *(or run `pocketcam --gui` in terminal)*.
+- If `/dev/video20` is not loaded yet, click **Enable Camera & Start** (enter your system password once).
+  > **Tip:** Click **Make `/dev/video20` Auto-Load on Boot** once inside the app so it starts without asking for a password after reboots.
 
-```bash
-pocketcam doctor
-```
+### Step 3 — Connect Your Phone
+Open **PocketCam** on your phone → go to the **Connect** tab:
+- **Wi-Fi (Easiest — QR Scan):** Tap **Scan Laptop QR Code** and point your phone at the QR code on your laptop screen.
+- **USB (Lowest latency):** Plug in your USB cable (with **USB Debugging** enabled) and tap **USB (ADB) → Connect via USB (127.0.0.1:8080)**.
 
-<details>
-<summary>Already cloned the repo? Install from local files</summary>
+Now open **Zoom, Google Meet, OBS Studio, Discord, or Chrome** and choose **`PocketCam`** as your camera.
 
-```bash
-./desktop/install.sh
-```
+---
 
-Or install system packages manually if you prefer:
-| Distro | Command |
+## Key Features
+
+- **Zero-Glitch Camera Switching**: Uses a persistent `v4l2loopback` writer (`PersistentV4l2Writer`) so switching lenses (`Rear ↔ Front`) or resolution (`1080p ↔ 720p`) mid-call won't crash your meeting or browser.
+- **Hardware Performance**: Captures directly via Android **Camera2** into hardware **MediaCodec H.264/AVC** surfaces with low-latency TCP streaming.
+- **QR Code Pairing**: Offline pure-Python QR generator on Linux + offline ZXing QR scanner on Android (`pocketcam://connect?...`).
+- **Live Controls**: Switch Rear/Front lens, 1080p/720p/480p resolution, 60/30/24 FPS, tap-to-focus metering, continuous/auto/manual focus, and pinch/slider zoom.
+- **Adaptive Design**: Follows your phone's **Dark Theme** and **Auto-Rotate** settings automatically (plus manual **System / Light / Dark** override in Settings).
+- **100% Local & Open Source**: No external relays, analytics, or tracking. Everything stays on your device, local Wi-Fi, or USB cable.
+
+---
+
+## Keeping PocketCam Up to Date
+
+| What to Update | How |
 | :--- | :--- |
-| **Ubuntu / Debian / Mint** | `sudo apt-get update && sudo apt-get install -y python3 ffmpeg v4l2loopback-dkms android-tools-adb` |
-| **Fedora / RHEL** | `sudo dnf install -y python3 ffmpeg v4l2loopback android-tools` |
-| **Arch / Manjaro** | `sudo pacman -S --needed python ffmpeg v4l2loopback-dkms android-tools` |
-| **openSUSE** | `sudo zypper install -y python3 ffmpeg v4l2loopback-kmp-default android-tools` |
-
-</details>
-
-### 2. Install the Android App
-
-1. Download the latest `PocketCam-*.apk` from [**GitHub Releases**](https://github.com/manoj-9899/pocketcam/releases/latest) on your phone and tap to install.
-   - *Or* if your phone is connected via USB with **USB Debugging** enabled, push the latest release directly from your laptop:
-     ```bash
-     pocketcam update-phone
-     ```
-2. Open **PocketCam** on your phone and grant **Camera** permission.
-
-### 3. Start Streaming (No Terminal Required!)
-
-1. Open **PocketCam** from your Linux Applications menu *(or run `pocketcam --gui` in terminal)*.
-   - The **PocketCam Studio** window opens with a QR pairing code (and auto-detects USB if plugged in).
-   - If `/dev/video20` isn't loaded yet, click **Enable Camera & Start** (or **Make `/dev/video20` Auto-Load on Boot** once so future launches start instantly without a password).
-2. Connect from the **Connect** tab in the Android app:
-   - **Wi-Fi (Easiest)**: Tap **Scan Laptop QR Code** and point your phone at the QR code on your laptop screen. *(Or tap your laptop under **Nearby Linux Computers**.)*
-   - **USB (Lowest latency)**: Plug in your USB cable with **USB Debugging** enabled — PocketCam Studio sets up the tunnel automatically — then tap **USB (ADB) → Connect via USB (127.0.0.1:8080)**.
-
-Select **`PocketCam`** as your camera in Zoom, Google Meet, OBS Studio, Discord, or Chromium.
+| **Android App (Over-the-Air)** | Open **Settings → APP UPDATES → Check for Updates** inside PocketCam |
+| **Android App (USB from Laptop)** | Run `pocketcam update-phone` |
+| **Linux Desktop App & CLI** | Run `pocketcam self-update` |
 
 ---
 
-## Linux Desktop App & CLI Reference
+## For Open-Source Developers
 
-| Command | Description |
-| :--- | :--- |
-| `pocketcam --gui` | Open **PocketCam Studio** desktop window with QR pairing & live controls |
-| `pocketcam` | Start terminal daemon (auto-loads `/dev/video20`, auto-watches USB ADB + Wi-Fi discovery) |
-| `pocketcam --preview` | Start server and launch a low-latency `ffplay` window once streaming starts |
-| `pocketcam doctor` | Check Python, `ffmpeg`, `ffplay`, `v4l2loopback`, `/dev/video20`, `adb`, and ports |
-| `pocketcam self-update` | Update the `pocketcam` Linux CLI directly from GitHub |
-| `pocketcam update-phone` | Download the latest GitHub APK release and push it to your USB phone via `adb` |
+PocketCam is clean, modular, and ready to hack on, fork, or integrate. Contributions, bug reports, and pull requests are welcome!
 
-### Useful Options
+### Tech Stack
+- **Android (`app/`)**: Kotlin, Jetpack Compose, Material 3, Camera2 API, `MediaCodec` (H.264), DataStore Preferences, NSD/UDP discovery, ZXing Core (offline QR), Robolectric + JUnit4.
+- **Linux (`desktop/`)**: 100% Python standard library (`tkinter` GUI, pure-Python ISO 18004 QR generator `qr_pure.py`, `ffmpeg` / `v4l2loopback` bridge, `adb` USB watcher) + `unittest`.
 
-```bash
-pocketcam --mirror                 # Horizontally flip webcam image
-pocketcam --rotate 90              # Force fixed rotation (auto|0|90|180|270)
-pocketcam --size 1920x1080         # Lock V4L2 output canvas dimensions
-pocketcam --device /dev/video21    # Use a custom V4L2 device number
-pocketcam --port 9000              # Listen on a custom TCP port
-pocketcam --no-usb                 # Wi-Fi only (skip adb reverse watcher)
-pocketcam --serial <id>            # Target a specific phone when multiple USB devices are connected
-```
-
----
-
-## Updating PocketCam
-
-- **Android App (Over-the-Air via GitHub Releases)**:
-  1. Open **PocketCam** → **Settings** → **APP UPDATES**.
-  2. Tap **Check for Updates**.
-  3. If a newer version is available, tap **Download & Install** (downloads the APK, verifies SHA-256 checksum if provided, and opens Android's package installer).
-- **Android App (From Laptop via USB)**:
-  ```bash
-  pocketcam update-phone
-  ```
-- **Linux CLI**:
-  ```bash
-  pocketcam self-update
-  ```
-
----
-
-## Features & Architecture
-
-- **Hardware Camera2 + H.264 Pipeline**: Dual-surface Camera2 capture (`CameraEngine`) feeding hardware `MediaCodec` (`HardwareVideoEncoder`) over TCP (`TcpStreamingTransport`) and `PocketCamStreamService` foreground service with partial wake lock.
-- **Zero-Glitch Persistent V4L2 Writer**: `desktop/pocketcam_desktop.py` decouples the H.264 decoder (`DecoderWorker`) from the `/dev/video20` writer (`PersistentV4l2Writer`), normalizing frames so browser/call apps never crash on mid-stream resolution or camera changes.
-- **Adaptive Hardware Studio UI**:
-  - Follows your phone's **Dark Theme** and **Auto-Rotate** settings out of the box (with manual **System / Light / Dark** override in **Settings**).
-  - Real-time controls for lens switching (`Rear / Front`), resolution (`1080p` default), FPS (`30` default / `60` / `24`), tap-to-focus metering reticle, focus modes (`AF-C / AF-A / MF`), and pinch/slider zoom.
-
-<details>
-<summary>Project Structure</summary>
+### Project Structure
 
 ```text
 pocketcam/
-├── app/src/main/
-│   ├── java/com/example/
-│   │   ├── MainActivity.kt                         # Edge-to-edge host, theme & wake-lock controller
-│   │   └── pocketcam/
-│   │       ├── core/camera/                        # CameraEngine, CameraCapabilities, AutoFitTextureView
-│   │       ├── core/streaming/                     # HardwareVideoEncoder, TcpStreamingTransport, ConnectionManager
-│   │       ├── core/update/GitHubAppUpdater.kt     # GitHub Releases OTA checker, SHA-256 downloader & installer
-│   │       ├── data/                               # PocketCamPreferences & DataStore SettingsRepository
-│   │       ├── feature/                            # Camera, Connection, Settings, About Jetpack Compose screens
-│   │       └── navigation/PocketCamApp.kt          # Adaptive bottom navigation & safe-drawing layout
-│   └── res/                                        # Light/Dark launch themes & FileProvider paths
-├── desktop/
-│   ├── pocketcam_desktop.py                        # Zero-dependency Linux companion CLI & V4L2 bridge
-│   ├── install.sh                                  # Cross-distro Linux single-command installer
-│   └── test_pocketcam_desktop.py                   # Unit + FFmpeg pipeline tests
+├── app/                                      # Native Android app (minSdk 24, targetSdk 36)
+│   └── src/main/java/com/example/
+│       ├── MainActivity.kt                   # Edge-to-edge host, theme & wake-lock controller
+│       └── pocketcam/
+│           ├── core/camera/                  # CameraEngine, CameraCapabilities, AutoFitTextureView
+│           ├── core/streaming/               # HardwareVideoEncoder, TcpStreamingTransport, ConnectionManager, PocketCamQrPayload
+│           ├── core/update/                  # GitHubAppUpdater (OTA release check, SHA-256 verify, FileProvider install)
+│           ├── data/                         # PocketCamPreferences & DataStore SettingsRepository
+│           └── feature/                      # CameraScreen, ConnectionScreen (+ QrScannerDialog), SettingsScreen, AboutScreen
+├── desktop/                                  # Linux companion & GUI
+│   ├── pocketcam_desktop.py                  # Core streaming server, USB watcher, CLI & V4L2 bridge
+│   ├── pocketcam_gui.py                      # Tkinter desktop app ("PocketCam Studio")
+│   ├── qr_pure.py                            # Zero-dependency pure-Python QR encoder (Versions 1-8)
+│   ├── install.sh                            # Cross-distro Linux installer + .desktop launcher
+│   └── test_pocketcam_desktop.py             # Python unit + FFmpeg pipeline tests
 └── .github/workflows/
-    ├── ci.yml                                      # Runs Python + Android tests on push/PR
-    └── release.yml                                 # Builds & publishes APK + desktop script on v* tags
+    ├── ci.yml                                # Runs Python + Android tests & builds debug APK on push/PR
+    └── release.yml                           # Auto-versions, signs, and publishes GitHub Releases on v* tags
+```
+
+### Build & Run Tests Locally
+
+#### Prerequisites
+- **Linux tests**: Python 3.9+ and `ffmpeg`
+- **Android build**: JDK 21, Android SDK (API 36), Gradle 9.3.1
+
+```bash
+# Clone the repository
+git clone https://github.com/manoj-9899/pocketcam.git
+cd pocketcam
+
+# Install local Linux CLI & GUI launcher
+./desktop/install.sh
+
+# Run Linux companion unit tests (18 tests)
+cd desktop && python3 -m unittest -v test_pocketcam_desktop.py && cd ..
+
+# Run Android unit & Robolectric tests (22 tests) and build debug APK
+gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --no-configuration-cache
+```
+
+The assembled debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Publishing Your Own Fork / Release
+1. Generate an Android upload keystore (`keytool -genkeypair -v -keystore release.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000`).
+2. Add GitHub Actions secrets in **Settings → Secrets and variables → Actions**:
+   - `ANDROID_KEYSTORE_BASE64` (`base64 -w0 release.jks`)
+   - `STORE_PASSWORD`
+   - `KEY_PASSWORD`
+3. Push a version tag (`git tag v1.2.0 && git push origin v1.2.0`) — [release.yml](.github/workflows/release.yml) automatically calculates `versionCode` / `versionName`, runs all tests, signs the APK, and publishes the Release.
+
+---
+
+<details>
+<summary>CLI Commands & Options Reference</summary>
+
+| Command | Description |
+| :--- | :--- |
+| `pocketcam --gui` | Open **PocketCam Studio** desktop window with QR code pairing |
+| `pocketcam` | Run in terminal (auto-loads `/dev/video20`, watches USB + Wi-Fi) |
+| `pocketcam --preview` | Run in terminal and auto-open low-latency `ffplay` preview window |
+| `pocketcam doctor` | Diagnose Python, `ffmpeg`, `ffplay`, `v4l2loopback`, `/dev/video20`, `adb`, and ports |
+| `pocketcam self-update` | Update the Linux CLI & GUI directly from GitHub |
+| `pocketcam update-phone` | Push the latest GitHub Release APK to a USB-connected phone via `adb` |
+
+```bash
+pocketcam --mirror                 # Flip image horizontally
+pocketcam --rotate 90              # Lock rotation (auto|0|90|180|270)
+pocketcam --size 1920x1080         # Lock V4L2 output dimensions
+pocketcam --device /dev/video21    # Use custom V4L2 device
+pocketcam --port 9000              # Use custom TCP port
+pocketcam --no-usb                 # Wi-Fi only (skip adb reverse watcher)
+pocketcam --serial <id>            # Choose specific phone when multiple USB devices are connected
 ```
 
 </details>
 
----
+<details>
+<summary>Manual Distro Packages & Troubleshooting</summary>
 
-## Building From Source & Publishing Releases
+| Distro | Package Install Command |
+| :--- | :--- |
+| **Ubuntu / Debian / Mint** | `sudo apt-get update && sudo apt-get install -y python3 python3-tk ffmpeg v4l2loopback-dkms android-tools-adb` |
+| **Fedora / RHEL** | `sudo dnf install -y python3 python3-tkinter ffmpeg v4l2loopback android-tools` |
+| **Arch / Manjaro** | `sudo pacman -S --needed python tk ffmpeg v4l2loopback-dkms android-tools` |
+| **openSUSE** | `sudo zypper install -y python3 python3-tk ffmpeg v4l2loopback-kmp-default android-tools` |
 
-### Prerequisites
-- **Linux CLI tests**: Python 3.9+ and `ffmpeg`
-- **Android build**: JDK 21, Android SDK (API 36), Gradle 9.3.1
+- **Secure Boot blocks `v4l2loopback` (`Operation not permitted` / `Key was rejected`)**: Enroll your DKMS MOK key (`sudo mokutil --import /var/lib/dkms/mok.pub` and reboot) or disable Secure Boot in BIOS.
+- **Permission denied on `/dev/video20`**: Run `sudo chmod a+rw /dev/video20`, or add yourself permanently to the `video` group (`sudo usermod -aG video $USER` then log out and back in).
+- **USB shows `unauthorized`**: Unlock your phone and tap **Allow** on the *Allow USB debugging?* prompt.
+- **Upgrading from a local debug build to a GitHub release build**: Uninstall the debug APK once (`adb uninstall com.aistudio.pocketcam.kxmpzq`), then install the GitHub release APK. Future GitHub releases update cleanly in-place.
 
-### Run Tests & Build Locally
-
-```bash
-# 1. Linux companion unit tests
-cd desktop && python3 -m unittest -v test_pocketcam_desktop.py
-
-# 2. Android unit & Robolectric tests + Debug APK
-gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --no-configuration-cache
-```
-
-Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
-
-### Publishing a GitHub Release (Automatic CI/CD)
-
-1. Generate an Android upload keystore once (keep it safe, never commit it):
-   ```bash
-   keytool -genkeypair -v -keystore release.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
-   ```
-2. Add these secrets in **GitHub → Settings → Secrets and variables → Actions**:
-   - `ANDROID_KEYSTORE_BASE64`: output of `base64 -w0 release.jks`
-   - `STORE_PASSWORD`: your keystore password
-   - `KEY_PASSWORD`: your key password
-3. Bump `versionCode` and `versionName` in `app/build.gradle.kts`, commit, and push a version tag:
-   ```bash
-   git tag v1.1.0
-   git push origin v1.1.0
-   ```
-   GitHub Actions (`.github/workflows/release.yml`) automatically runs all tests, signs the release APK, and publishes the GitHub Release for `Settings → Check for Updates` and `pocketcam update-phone`.
-
----
-
-## Troubleshooting
-
-- **`modprobe: ERROR: could not insert 'v4l2loopback': Operation not permitted` / `Key was rejected`**:
-  Secure Boot is enabled on your Linux machine and blocking unsigned DKMS kernel modules. Either enroll your MOK key (`sudo mokutil --import /var/lib/dkms/mok.pub` and reboot) or disable Secure Boot in UEFI/BIOS.
-- **Permission denied on `/dev/video20`**:
-  Run `sudo chmod a+rw /dev/video20`, or add your user permanently to the `video` group (`sudo usermod -aG video $USER` then log out and back in).
-- **Avoid typing `sudo` for `/dev/video20` after every reboot**:
-  ```bash
-  echo v4l2loopback | sudo tee /etc/modules-load.d/pocketcam.conf
-  echo 'options v4l2loopback devices=1 video_nr=20 card_label="PocketCam" exclusive_caps=1' | sudo tee /etc/modprobe.d/pocketcam.conf
-  ```
-- **USB mode says device is `unauthorized`**:
-  Unlock your phone screen and tap **Allow** on the *Allow USB debugging?* prompt.
-- **Installing a release APK fails with `App not installed as package appears to be invalid` / `INSTALL_FAILED_UPDATE_INCOMPATIBLE`**:
-  You are switching between a debug-signed build and a release-signed build. Uninstall the previous build once (`adb uninstall com.aistudio.pocketcam.kxmpzq`), then install the release APK. Future release updates will install cleanly in-place.
+</details>

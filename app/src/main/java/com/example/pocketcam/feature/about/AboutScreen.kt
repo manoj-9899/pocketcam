@@ -3,6 +3,7 @@ package com.example.pocketcam.feature.about
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,18 +41,24 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.ui.theme.PocketCamTheme
+
+private const val GITHUB_REPO_URL = "https://github.com/manoj-9899/pocketcam"
+private const val GITHUB_RELEASES_URL = "https://github.com/manoj-9899/pocketcam/releases"
 
 @Composable
 fun AboutScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = PocketCamTheme.colors
+    val uriHandler = LocalUriHandler.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -106,7 +115,7 @@ fun AboutScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "v1.0 • Hardware Webcam Studio",
+                        text = "v${BuildConfig.VERSION_NAME} • Open-Source Hardware Studio",
                         color = colors.inkSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -117,7 +126,7 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
-                    text = "Precision-engineered Android-to-Linux webcam utility. Delivers low-latency local video streaming directly to your Linux host via hardware H.264 encoding and V4L2 loopback.",
+                    text = "Studio-grade mobile optics for Linux workstations. Built to turn your smartphone camera into a dependable, ultra-low-latency V4L2 webcam over USB or local Wi-Fi—without cloud servers, accounts, or subscriptions.",
                     color = colors.inkSecondary,
                     fontSize = 13.sp,
                     lineHeight = 20.sp
@@ -127,11 +136,103 @@ fun AboutScreen(
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
                 Spacer(modifier = Modifier.height(12.dp))
 
-                AboutSpecBlock(label = "PRESETS", value = "1080p / 720p / 480p", valueColor = colors.inkPrimary)
+                AboutSpecBlock(label = "SUPPORTED OUTPUT", value = "1080p / 720p / 480p @ up to 60 FPS", valueColor = colors.inkPrimary)
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
-                AboutSpecBlock(label = "TRANSPORT", value = "USB ADB / Wi-Fi LAN", valueColor = colors.inkPrimary)
+                AboutSpecBlock(label = "CONNECTION MODES", value = "QR Wi-Fi Pairing • LAN • USB (ADB)", valueColor = colors.inkPrimary)
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
-                AboutSpecBlock(label = "TELEMETRY", value = "0 Bytes", valueColor = colors.accent)
+                AboutSpecBlock(label = "TELEMETRY", value = "0 Bytes (100% Local Video)", valueColor = colors.accent)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Open Source & Distribution Card
+        Surface(
+            color = colors.surface,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "OPEN SOURCE",
+                        color = colors.inkSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.accentContainer)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "PUBLIC REPO",
+                            color = colors.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Row(verticalAlignment = Alignment.Top) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.accentContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Code,
+                            contentDescription = null,
+                            tint = colors.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = "Auditable & Developer-Ready",
+                            color = colors.inkPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "PocketCam is openly developed on GitHub. Inspect the Android Camera2 pipeline and Linux V4L2 bridge, contribute features, or verify signed release builds directly.",
+                            color = colors.inkSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+
+                AboutLinkRow(
+                    label = "Source Repository",
+                    subtitle = "github.com/manoj-9899/pocketcam",
+                    onClick = { uriHandler.openUri(GITHUB_REPO_URL) }
+                )
+                HorizontalDivider(thickness = 1.dp, color = colors.border)
+                AboutLinkRow(
+                    label = "Signed Releases & Linux App",
+                    subtitle = "github.com/manoj-9899/pocketcam/releases",
+                    onClick = { uriHandler.openUri(GITHUB_RELEASES_URL) }
+                )
             }
         }
 
@@ -202,14 +303,14 @@ fun AboutScreen(
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
                         Text(
-                            text = "Privacy-First Local Architecture",
+                            text = "Strict Local & On-Device Processing",
                             color = colors.inkPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "All video frames are captured on-device and transmitted exclusively over your local USB ADB bridge or private LAN. Zero cloud relays and zero analytics.",
+                            text = "Video frames never touch external servers. Streams travel exclusively over your USB ADB tunnel (127.0.0.1) or private Wi-Fi LAN, with zero ads, trackers, or background analytics.",
                             color = colors.inkSecondary,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
@@ -283,27 +384,66 @@ fun AboutScreen(
                 NumberedStageRow(
                     index = "01",
                     indexColor = colors.accent,
-                    title = "Android Camera2 Subsystem",
-                    description = "Direct sensor capture with AE target FPS, zoom control, and dual-surface routing."
+                    title = "Camera2 Hardware Acquisition",
+                    description = "Direct rear and front sensor capture with target FPS control, tap metering, zoom, and aspect-locked preview."
                 )
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
                 NumberedStageRow(
                     index = "02",
                     indexColor = colors.accent,
-                    title = "Hardware H.264 MediaCodec",
-                    description = "Low-latency zero-copy GPU Surface encoding into framed Annex-B NAL packets."
+                    title = "Zero-Copy H.264 Encoding",
+                    description = "GPU-backed MediaCodec AVC encoder streaming framed Annex-B NAL packets with instant format reconfiguration."
                 )
                 HorizontalDivider(thickness = 1.dp, color = colors.border)
                 NumberedStageRow(
                     index = "03",
                     indexColor = colors.signal,
-                    title = "Linux V4L2 Loopback Bridge",
-                    description = "Kernel-level /dev/video20 virtual webcam ready for Zoom, Meet, OBS, and Discord."
+                    title = "Persistent Linux V4L2 Bridge",
+                    description = "PocketCam Studio on Linux exposes a stable /dev/video20 webcam to Zoom, Google Meet, OBS Studio, Discord, and browsers."
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(28.dp))
+    }
+}
+
+@Composable
+private fun AboutLinkRow(
+    label: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    val colors = PocketCamTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                color = colors.inkPrimary,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp
+            )
+            Text(
+                text = subtitle,
+                color = colors.accent,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = null,
+            tint = colors.inkSecondary,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }
 
