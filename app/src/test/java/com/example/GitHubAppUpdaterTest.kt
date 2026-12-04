@@ -71,4 +71,22 @@ class GitHubAppUpdaterTest {
         """.trimIndent()
         assertNull(GitHubAppUpdater.parseGitHubReleaseJson(noApkJson))
     }
+
+    @Test
+    fun webRedirectFallbackParsesTagAndApkAssetPath() {
+        val tag = GitHubAppUpdater.parseTagFromRedirectLocation(
+            "https://github.com/manoj-9899/pocketcam/releases/tag/v1.2.1"
+        )
+        assertEquals("v1.2.1", tag)
+
+        val html = """
+            <ul>
+              <li><a href="/manoj-9899/pocketcam/releases/download/v1.2.1/PocketCam-v1.2.1.apk">PocketCam-v1.2.1.apk</a></li>
+            </ul>
+        """.trimIndent()
+        assertEquals(
+            "/manoj-9899/pocketcam/releases/download/v1.2.1/PocketCam-v1.2.1.apk",
+            GitHubAppUpdater.parseApkPathFromExpandedAssets(html, "v1.2.1")
+        )
+    }
 }

@@ -37,9 +37,27 @@ object GitHubAppUpdater {
     const val GITHUB_REPO = "pocketcam"
     const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+    const val LATEST_RELEASE_WEB_URL =
+        "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
 
     fun normalizeVersion(raw: String): String {
         return raw.trim().removePrefix("v").removePrefix("V")
+    }
+
+    fun parseTagFromRedirectLocation(location: String): String? {
+        val clean = location.trim().substringBefore('?').substringBefore('#')
+        val marker = "/releases/tag/"
+        val idx = clean.indexOf(marker)
+        if (idx < 0) return null
+        val tag = clean.substring(idx + marker.length).trim('/')
+        return tag.takeIf { it.isNotBlank() }
+    }
+
+    fun parseApkPathFromExpandedAssets(html: String, tagName: String): String? {
+        val regex = Regex("""href="(/[^"]+/releases/download/[^"]+\.apk)"""", RegexOption.IGNORE_CASE)
+        val match = regex.find(html)?.groupValues?.getOrNull(1)
+        if (!match.isNullOrBlank()) return match
+        return "/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tagName/PocketCam-$tagName.apk"
     }
 
     fun isNewerVersion(remoteVersion: String, currentVersion: String): Boolean {
@@ -112,16 +130,23 @@ object GitHubAppUpdater {
             }
 
             val code = connection.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return@withContext UpdateCheckResult.Error("No GitHub Releases published yet.")
-            }
-            if (code !in 200..299) {
-                return@withContext UpdateCheckResult.Error("GitHub returned HTTP $code.")
-            }
-
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val release = parseGitHubReleaseJson(body)
-                ?: return@withContext UpdateCheckResult.Error("Latest GitHub Release has no APK asset.")
+            val release = when {
+                code in 200..299 -> {
+                    val body = connection.inputStream.bufferedReader().use { it.readText() }
+                    parseGitHubReleaseJson(body)
+                }
+                code == HttpURLConnection.HTTP_FORBIDDEN || code == 429 || code >= 500 -> {
+                    // GitHub REST API is rate-limited on shared IPs; fall back to github.com web redirect
+                    fetchLatestViaWebRedirect(currentVersion)
+                }
+                code == HttpURLConnection.HTTP_NOT_FOUND -> {
+                    return@withContext UpdateCheckResult.Error("No GitHub Releases published yet.")
+                }
+                else -> {
+                    fetchLatestViaWebRedirect(currentVersion)
+                        ?: return@withContext UpdateCheckResult.Error("GitHub returned HTTP $code.")
+                }
+            } ?: return@withContext UpdateCheckResult.Error("Latest GitHub Release has no APK asset.")
 
             if (isNewerVersion(release.versionName, currentVersion)) {
                 UpdateCheckResult.UpdateAvailable(release)
@@ -129,9 +154,68 @@ object GitHubAppUpdater {
                 UpdateCheckResult.UpToDate(normalizeVersion(currentVersion))
             }
         } catch (e: Exception) {
-            UpdateCheckResult.Error("Unable to reach GitHub (${e.localizedMessage ?: "network error"}).")
+            val fallback = try {
+                fetchLatestViaWebRedirect(currentVersion)
+            } catch (_: Exception) {
+                null
+            }
+            if (fallback != null) {
+                if (isNewerVersion(fallback.versionName, currentVersion)) {
+                    UpdateCheckResult.UpdateAvailable(fallback)
+                } else {
+                    UpdateCheckResult.UpToDate(normalizeVersion(currentVersion))
+                }
+            } else {
+                UpdateCheckResult.Error("Unable to reach GitHub (${e.localizedMessage ?: "network error"}).")
+            }
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    private fun fetchLatestViaWebRedirect(currentVersion: String): AppReleaseInfo? {
+        var conn: HttpURLConnection? = null
+        var assetsConn: HttpURLConnection? = null
+        try {
+            conn = (URL(LATEST_RELEASE_WEB_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                setRequestProperty("User-Agent", "PocketCam-Android/$currentVersion")
+            }
+            val code = conn.responseCode
+            if (code !in listOf(301, 302, 303, 307, 308)) return null
+            val location = conn.getHeaderField("Location") ?: return null
+            val tagName = parseTagFromRedirectLocation(location) ?: return null
+
+            val expandedUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/expanded_assets/$tagName"
+            assetsConn = (URL(expandedUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                setRequestProperty("User-Agent", "PocketCam-Android/$currentVersion")
+            }
+            val apkPath = if (assetsConn.responseCode in 200..299) {
+                val html = assetsConn.inputStream.bufferedReader().use { it.readText() }
+                parseApkPathFromExpandedAssets(html, tagName)
+            } else {
+                "/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tagName/PocketCam-$tagName.apk"
+            } ?: return null
+
+            val apkName = apkPath.substringAfterLast('/')
+            return AppReleaseInfo(
+                versionName = normalizeVersion(tagName),
+                tagName = tagName,
+                releaseNotes = "",
+                apkName = apkName,
+                apkUrl = "https://github.com$apkPath",
+                apkSizeBytes = 0L,
+                expectedSha256 = null
+            )
+        } finally {
+            conn?.disconnect()
+            assetsConn?.disconnect()
         }
     }
 

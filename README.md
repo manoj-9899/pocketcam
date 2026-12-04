@@ -12,7 +12,7 @@ Turn any Android phone into a high-definition Linux webcam (`/dev/video20`) over
 ## Download the Android App
 
 - **Latest Release Page**: [**Download PocketCam APK (GitHub Releases)**](https://github.com/manoj-9899/pocketcam/releases/latest)
-- **Direct APK Download (`v1.2.0`)**: [**`PocketCam-v1.2.0.apk`**](https://github.com/manoj-9899/pocketcam/releases/download/v1.2.0/PocketCam-v1.2.0.apk)
+- **Direct APK Download (`v1.2.1`)**: [**`PocketCam-v1.2.1.apk`**](https://github.com/manoj-9899/pocketcam/releases/download/v1.2.1/PocketCam-v1.2.1.apk)
 
 **How to install on Android:**
 1. Tap the download link above on your phone and open the `.apk` file.

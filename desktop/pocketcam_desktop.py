@@ -1374,6 +1374,10 @@ def run_update_phone(apk_path: Optional[str] = None, serial: Optional[str] = Non
                 return 1
         else:
             print(f"[Update] Checking latest release from github.com/{GITHUB_REPO}...")
+            tag: Optional[str] = None
+            apk_name: Optional[str] = None
+            apk_url: Optional[str] = None
+
             req = urllib.request.Request(
                 GITHUB_LATEST_RELEASE_API,
                 headers={"Accept": "application/vnd.github+json", "User-Agent": "PocketCam-CLI"},
@@ -1381,21 +1385,43 @@ def run_update_phone(apk_path: Optional[str] = None, serial: Optional[str] = Non
             try:
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     release = json.loads(resp.read().decode("utf-8"))
-            except (OSError, urllib.error.URLError, ValueError) as exc:
-                print(f"[!] Could not fetch latest GitHub Release: {exc}", file=sys.stderr)
+                assets = release.get("assets", [])
+                apk_asset = next((a for a in assets if str(a.get("name", "")).endswith(".apk")), None)
+                if apk_asset and apk_asset.get("browser_download_url"):
+                    tag = str(release.get("tag_name", "latest"))
+                    apk_name = str(apk_asset["name"])
+                    apk_url = str(apk_asset["browser_download_url"])
+            except (OSError, urllib.error.URLError, ValueError):
+                # Fall back to github.com/releases/latest web redirect (no API rate limit)
+                class _NoRedirect(urllib.request.HTTPRedirectHandler):
+                    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+                        return None
+
+                opener = urllib.request.build_opener(_NoRedirect)
+                web_req = urllib.request.Request(
+                    f"https://github.com/{GITHUB_REPO}/releases/latest",
+                    headers={"User-Agent": "PocketCam-CLI"},
+                )
+                try:
+                    opener.open(web_req, timeout=15)
+                except urllib.error.HTTPError as redirect_exc:
+                    location = redirect_exc.headers.get("Location", "")
+                    if "/releases/tag/" in location:
+                        tag = location.split("/releases/tag/", 1)[1].strip("/")
+                except (OSError, urllib.error.URLError):
+                    pass
+
+                if tag:
+                    apk_name = f"PocketCam-{tag}.apk"
+                    apk_url = f"https://github.com/{GITHUB_REPO}/releases/download/{tag}/{apk_name}"
+
+            if not tag or not apk_name or not apk_url:
+                print("[!] Could not resolve latest APK from GitHub Releases.", file=sys.stderr)
                 return 1
 
-            assets = release.get("assets", [])
-            apk_asset = next((a for a in assets if str(a.get("name", "")).endswith(".apk")), None)
-            if not apk_asset or not apk_asset.get("browser_download_url"):
-                print("[!] Latest GitHub Release does not contain an .apk asset yet.", file=sys.stderr)
-                return 1
-
-            tag = release.get("tag_name", "latest")
-            apk_url = apk_asset["browser_download_url"]
-            print(f"[Update] Downloading {apk_asset['name']} ({tag})...")
+            print(f"[Update] Downloading {apk_name} ({tag})...")
             temp_dir = tempfile.TemporaryDirectory()
-            install_file = Path(temp_dir.name) / apk_asset["name"]
+            install_file = Path(temp_dir.name) / apk_name
             dl_req = urllib.request.Request(apk_url, headers={"User-Agent": "PocketCam-CLI"})
             try:
                 with urllib.request.urlopen(dl_req, timeout=60) as dl_resp:
