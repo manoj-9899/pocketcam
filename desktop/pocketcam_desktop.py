@@ -27,12 +27,14 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable, IO, Optional
 
 GITHUB_REPO = "manoj-9899/pocketcam"
-RAW_DESKTOP_SCRIPT_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/desktop/pocketcam_desktop.py"
+RAW_DESKTOP_BASE_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/desktop"
+RAW_DESKTOP_SCRIPT_URL = f"{RAW_DESKTOP_BASE_URL}/pocketcam_desktop.py"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 DEFAULT_PORT = 8080
@@ -84,6 +86,18 @@ def compute_post_rotation_size(width: int, height: int, rotation: int) -> tuple[
     if rotation in (90, 270):
         return (h, w)
     return (w, h)
+
+
+def build_pairing_uri(host: str, port: int, hostname: str) -> str:
+    """Build pocketcam://connect QR pairing URI for the mobile app."""
+    query = urllib.parse.urlencode(
+        {
+            "host": host,
+            "port": str(port),
+            "name": hostname,
+        }
+    )
+    return f"pocketcam://connect?{query}"
 
 
 def build_discovery_response(hostname: str, port: int, os_info: str) -> bytes:
@@ -315,17 +329,26 @@ def setup_adb_reverse(
 class UsbReverseWatcher(threading.Thread):
     """Watches for newly attached USB phones and enables adb reverse automatically."""
 
-    def __init__(self, port: int, serial: Optional[str] = None, interval_sec: float = 2.5) -> None:
+    def __init__(
+        self,
+        port: int,
+        serial: Optional[str] = None,
+        interval_sec: float = 2.5,
+        on_devices_changed: Optional[Callable[[list[str]], None]] = None,
+    ) -> None:
         super().__init__(daemon=True)
         self.port = port
         self.serial = serial
         self.interval_sec = interval_sec
+        self.on_devices_changed = on_devices_changed
         self._stop_event = threading.Event()
         self._known_serials: set[str] = set()
 
     def run(self) -> None:
         _, initial = setup_adb_reverse(self.port, serial=self.serial, quiet=False)
         self._known_serials = set(initial)
+        if self.on_devices_changed is not None:
+            self.on_devices_changed(sorted(self._known_serials))
 
         while not self._stop_event.wait(self.interval_sec):
             adb_bin = shutil.which("adb")
@@ -349,8 +372,12 @@ class UsbReverseWatcher(threading.Thread):
             if new_serials:
                 _, active = setup_adb_reverse(self.port, serial=self.serial, quiet=False)
                 self._known_serials = set(active)
-            else:
+                if self.on_devices_changed is not None:
+                    self.on_devices_changed(sorted(self._known_serials))
+            elif current != self._known_serials:
                 self._known_serials = current
+                if self.on_devices_changed is not None:
+                    self.on_devices_changed(sorted(self._known_serials))
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -380,33 +407,45 @@ def detect_distro_install_command(os_release_text: Optional[str] = None) -> tupl
     if any(t in ("ubuntu", "debian", "pop", "linuxmint", "elementary", "zorin") for t in tokens):
         return (
             kv.get("id", "debian"),
-            "sudo apt-get update && sudo apt-get install -y ffmpeg v4l2loopback-dkms android-tools-adb",
+            "sudo apt-get update && sudo apt-get install -y ffmpeg v4l2loopback-dkms android-tools-adb python3-tk",
         )
     if any(t in ("fedora", "rhel", "centos", "rocky", "almalinux") for t in tokens):
         return (
             kv.get("id", "fedora"),
-            "sudo dnf install -y ffmpeg v4l2loopback android-tools",
+            "sudo dnf install -y ffmpeg v4l2loopback android-tools python3-tkinter",
         )
     if any(t in ("arch", "manjaro", "endeavouros", "cachyos", "garuda") for t in tokens):
         return (
             kv.get("id", "arch"),
-            "sudo pacman -S --needed ffmpeg v4l2loopback-dkms android-tools",
+            "sudo pacman -S --needed ffmpeg v4l2loopback-dkms android-tools tk",
         )
     if any(t in ("opensuse", "opensuse-tumbleweed", "opensuse-leap", "suse", "sles") for t in tokens):
         return (
             kv.get("id", "opensuse"),
-            "sudo zypper install -y ffmpeg v4l2loopback-kmp-default android-tools",
+            "sudo zypper install -y ffmpeg v4l2loopback-kmp-default android-tools python3-tk",
         )
     return (
         kv.get("id", "linux"),
-        "Install ffmpeg, v4l2loopback, and adb using your distro package manager.",
+        "Install ffmpeg, v4l2loopback, adb, and tkinter using your distro package manager.",
     )
+
+
+def build_modprobe_command(video_nr: str) -> list[str]:
+    return [
+        "modprobe",
+        "v4l2loopback",
+        "devices=1",
+        f"video_nr={video_nr}",
+        "card_label=PocketCam",
+        "exclusive_caps=1",
+    ]
 
 
 def ensure_v4l2_device(
     device: str,
     auto_modprobe: bool = True,
     no_modprobe: bool = False,
+    use_pkexec: bool = False,
 ) -> bool:
     if os.path.exists(device):
         if os.access(device, os.W_OK):
@@ -438,19 +477,13 @@ def ensure_v4l2_device(
             print(f"    Install prerequisites via: {install_cmd}", file=sys.stderr)
             return False
 
-    modprobe_cmd = [
-        "modprobe",
-        "v4l2loopback",
-        "devices=1",
-        f"video_nr={video_nr}",
-        "card_label=PocketCam",
-        "exclusive_caps=1",
-    ]
+    modprobe_cmd = build_modprobe_command(video_nr)
 
+    pkexec_bin = shutil.which("pkexec") if use_pkexec else None
     sudo_bin = shutil.which("sudo")
     can_prompt = sys.stdin.isatty() and sudo_bin is not None
     has_nopasswd_sudo = False
-    if sudo_bin is not None and not can_prompt and auto_modprobe:
+    if sudo_bin is not None and not can_prompt and auto_modprobe and not pkexec_bin:
         has_nopasswd_sudo = (
             subprocess.run(
                 [sudo_bin, "-n", "true"],
@@ -460,11 +493,16 @@ def ensure_v4l2_device(
             == 0
         )
     should_try_modprobe = (not no_modprobe) and (
-        os.geteuid() == 0 or can_prompt or (auto_modprobe and has_nopasswd_sudo)
+        os.geteuid() == 0 or pkexec_bin is not None or can_prompt or (auto_modprobe and has_nopasswd_sudo)
     )
 
     if should_try_modprobe:
-        cmd = modprobe_cmd if os.geteuid() == 0 else ["sudo", *modprobe_cmd]
+        if os.geteuid() == 0:
+            cmd = modprobe_cmd
+        elif pkexec_bin is not None:
+            cmd = [pkexec_bin, *modprobe_cmd]
+        else:
+            cmd = ["sudo", *modprobe_cmd]
         print(f"[V4L2] Virtual webcam {device} not found; loading module via: {' '.join(cmd)}")
         try:
             subprocess.check_call(cmd)
@@ -491,6 +529,35 @@ def ensure_v4l2_device(
         file=sys.stderr,
     )
     return False
+
+
+def install_persistent_v4l2_config(device: str = "/dev/video20", use_pkexec: bool = True) -> tuple[bool, str]:
+    """Persist v4l2loopback auto-load across reboots via /etc/modules-load.d and /etc/modprobe.d."""
+    video_nr = device.removeprefix("/dev/video") if device.startswith("/dev/video") else "20"
+    if not video_nr.isdigit():
+        return False, f"Invalid video device path: {device}"
+
+    script = (
+        "mkdir -p /etc/modules-load.d /etc/modprobe.d && "
+        "printf 'v4l2loopback\\n' > /etc/modules-load.d/pocketcam.conf && "
+        f"printf 'options v4l2loopback devices=1 video_nr={video_nr} card_label=\"PocketCam\" exclusive_caps=1\\n' "
+        "> /etc/modprobe.d/pocketcam.conf && "
+        f"modprobe v4l2loopback devices=1 video_nr={video_nr} card_label=PocketCam exclusive_caps=1"
+    )
+    if os.geteuid() == 0:
+        cmd = ["sh", "-c", script]
+    elif use_pkexec and shutil.which("pkexec"):
+        cmd = ["pkexec", "sh", "-c", script]
+    elif shutil.which("sudo"):
+        cmd = ["sudo", "sh", "-c", script]
+    else:
+        return False, "Neither pkexec nor sudo is available."
+
+    proc = subprocess.run(cmd, text=True, capture_output=True)
+    if proc.returncode == 0:
+        return True, f"{device} is now configured to load automatically on startup."
+    err = (proc.stderr or proc.stdout).strip() or f"Command exited with {proc.returncode}"
+    return False, err
 
 
 class UdpDiscoveryResponder(threading.Thread):
@@ -796,17 +863,28 @@ class StreamSessionHandler:
         writer: PersistentV4l2Writer,
         rotate_mode: str = "auto",
         mirror: bool = False,
+        on_event: Optional[Callable[[dict[str, object]], None]] = None,
     ) -> None:
         self.writer = writer
         self.rotate_mode = rotate_mode
         self.mirror = mirror
+        self.on_event = on_event
         self.active_rotation = 0 if rotate_mode == "auto" else int(rotate_mode)
         self.decoder: Optional[DecoderWorker] = None
         self.codec_config: Optional[bytes] = None
         self.current_dimensions: Optional[tuple[int, int]] = None
+        self.device_name = "Android"
+        self.fps = 30
         self.frames_received = 0
         self.frames_decoded = 0
         self.bytes_received = 0
+
+    def _emit(self, payload: dict[str, object]) -> None:
+        if self.on_event is not None:
+            try:
+                self.on_event(payload)
+            except Exception:
+                pass
 
     def _start_decoder(self) -> None:
         self._stop_decoder()
@@ -833,6 +911,7 @@ class StreamSessionHandler:
     def handle_client(self, conn: socket.socket, addr: tuple[str, int]) -> None:
         print(f"\n[+] Phone connected from {addr[0]}:{addr[1]}")
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self._emit({"state": "connected", "peer": f"{addr[0]}:{addr[1]}"})
 
         try:
             while True:
@@ -854,7 +933,9 @@ class StreamSessionHandler:
                         fps = int(meta.get("fps", 30))
                         meta_rot = int(meta.get("rotation", 0)) % 360
                         desired_rot = meta_rot if self.rotate_mode == "auto" else int(self.rotate_mode)
-                        device_name = meta.get("device", "Android")
+                        device_name = str(meta.get("device", "Android"))
+                        self.device_name = device_name
+                        self.fps = fps
                         print(f"[Stream] {device_name}: {width}x{height} @ {fps} FPS (rotate={desired_rot}°)")
                         dims = (width, height)
                         if (
@@ -867,6 +948,18 @@ class StreamSessionHandler:
                                 self._stop_decoder()
                         self.current_dimensions = dims
                         self.active_rotation = desired_rot
+                        self._emit(
+                            {
+                                "state": "streaming",
+                                "device_name": device_name,
+                                "width": width,
+                                "height": height,
+                                "fps": fps,
+                                "rotation": desired_rot,
+                                "packets": self.frames_received,
+                                "mb": self.bytes_received / (1024 * 1024),
+                            }
+                        )
                     except (ValueError, UnicodeDecodeError) as exc:
                         print(f"[Stream] Ignoring malformed metadata: {exc}", file=sys.stderr)
                     continue
@@ -879,6 +972,20 @@ class StreamSessionHandler:
 
                 if self.decoder and self.decoder.feed(payload):
                     self.frames_received += 1
+                    if self.frames_received % 30 == 0:
+                        w, h = self.current_dimensions or (1280, 720)
+                        self._emit(
+                            {
+                                "state": "streaming",
+                                "device_name": self.device_name,
+                                "width": w,
+                                "height": h,
+                                "fps": self.fps,
+                                "rotation": self.active_rotation,
+                                "packets": self.frames_received,
+                                "mb": self.bytes_received / (1024 * 1024),
+                            }
+                        )
                 else:
                     print("[FFmpeg] Decoder closed unexpectedly; restarting on next keyframe.", file=sys.stderr)
                     self._stop_decoder()
@@ -892,6 +999,188 @@ class StreamSessionHandler:
                 pass
             mb = self.bytes_received / (1024 * 1024)
             print(f"[-] Disconnected ({self.frames_received} packets, {self.frames_decoded} frames out, {mb:.2f} MB)")
+            self._emit({"state": "waiting", "packets": self.frames_received, "mb": mb})
+
+
+class PocketCamServer:
+    """Reusable PocketCam daemon controller shared between CLI and Desktop GUI."""
+
+    def __init__(
+        self,
+        port: int = DEFAULT_PORT,
+        device: str = "/dev/video20",
+        rotate_mode: str = "auto",
+        mirror: bool = False,
+        fixed_size: Optional[tuple[int, int]] = None,
+        output_file: Optional[str] = None,
+        enable_usb: bool = True,
+        serial: Optional[str] = None,
+        enable_preview: bool = False,
+        on_event: Optional[Callable[[dict[str, object]], None]] = None,
+    ) -> None:
+        self.port = port
+        self.device = device
+        self.rotate_mode = rotate_mode
+        self.mirror = mirror
+        self.fixed_size = fixed_size
+        self.output_file = output_file
+        self.enable_usb = enable_usb
+        self.serial = serial
+        self.enable_preview = enable_preview
+        self.on_event = on_event
+
+        self._stop_requested = False
+        self._server_sock: Optional[socket.socket] = None
+        self._accept_thread: Optional[threading.Thread] = None
+        self._writer: Optional[PersistentV4l2Writer] = None
+        self._preview_player: Optional[PreviewPlayer] = None
+        self._usb_watcher: Optional[UsbReverseWatcher] = None
+        self._discovery_thread: Optional[UdpDiscoveryResponder] = None
+        self._avahi: Optional[AvahiAdvertiser] = None
+        self._active_conn: Optional[socket.socket] = None
+
+    @property
+    def is_running(self) -> bool:
+        return self._accept_thread is not None and self._accept_thread.is_alive()
+
+    def _emit(self, payload: dict[str, object]) -> None:
+        if self.on_event is not None:
+            try:
+                self.on_event(payload)
+            except Exception:
+                pass
+
+    def start(self, blocking: bool = False) -> tuple[bool, Optional[str]]:
+        if self.is_running:
+            return True, None
+
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            server.bind(("0.0.0.0", self.port))
+            server.listen(2)
+            server.settimeout(1.0)
+        except OSError as exc:
+            try:
+                server.close()
+            except OSError:
+                pass
+            return False, (
+                f"Cannot listen on 0.0.0.0:{self.port} ({exc}). "
+                "Stop any existing PocketCam instance or choose another port."
+            )
+
+        self._stop_requested = False
+        self._server_sock = server
+        if self.enable_preview and not self.output_file:
+            self._preview_player = PreviewPlayer(device=self.device)
+        self._writer = PersistentV4l2Writer(
+            device=self.device,
+            fixed_size=self.fixed_size,
+            output_file=self.output_file,
+            on_started=(lambda _size: self._preview_player.schedule_start()) if self._preview_player else None,
+        )
+
+        if self.enable_usb and not self.output_file:
+            self._usb_watcher = UsbReverseWatcher(
+                port=self.port,
+                serial=self.serial,
+                on_devices_changed=lambda devs: self._emit({"state": "usb", "usb_devices": devs}),
+            )
+            self._usb_watcher.start()
+
+        self._discovery_thread = UdpDiscoveryResponder(tcp_port=self.port)
+        self._discovery_thread.start()
+
+        self._avahi = AvahiAdvertiser(port=self.port)
+        self._avahi.start()
+
+        ips = get_local_ips()
+        self._emit({"state": "waiting", "ips": ips, "port": self.port})
+
+        if blocking:
+            self._accept_loop()
+        else:
+            self._accept_thread = threading.Thread(target=self._accept_loop, daemon=True)
+            self._accept_thread.start()
+        return True, None
+
+    def _accept_loop(self) -> None:
+        assert self._server_sock is not None
+        assert self._writer is not None
+        try:
+            while not self._stop_requested:
+                try:
+                    conn, addr = self._server_sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                self._active_conn = conn
+                handler = StreamSessionHandler(
+                    writer=self._writer,
+                    rotate_mode=self.rotate_mode,
+                    mirror=self.mirror,
+                    on_event=self.on_event,
+                )
+                handler.handle_client(conn, addr)
+                self._active_conn = None
+        finally:
+            self._cleanup()
+
+    def open_preview(self) -> None:
+        if self.output_file:
+            return
+        if self._preview_player is None:
+            self._preview_player = PreviewPlayer(device=self.device)
+        else:
+            self._preview_player._closed = False
+        if self._writer is not None and self._writer.output_size is not None:
+            self._preview_player.schedule_start(delay_sec=0.1)
+
+    def stop(self) -> None:
+        self._stop_requested = True
+        if self._active_conn is not None:
+            try:
+                self._active_conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                self._active_conn.close()
+            except OSError:
+                pass
+        if self._server_sock is not None:
+            try:
+                self._server_sock.close()
+            except OSError:
+                pass
+        if self._accept_thread is not None and self._accept_thread.is_alive():
+            self._accept_thread.join(timeout=3)
+        self._cleanup()
+
+    def _cleanup(self) -> None:
+        if self._preview_player is not None:
+            self._preview_player.close()
+            self._preview_player = None
+        if self._usb_watcher is not None:
+            self._usb_watcher.stop()
+            self._usb_watcher = None
+        if self._writer is not None:
+            self._writer.close()
+            self._writer = None
+        if self._discovery_thread is not None:
+            self._discovery_thread.stop()
+            self._discovery_thread = None
+        if self._avahi is not None:
+            self._avahi.stop()
+            self._avahi = None
+        if self._server_sock is not None:
+            try:
+                self._server_sock.close()
+            except OSError:
+                pass
+            self._server_sock = None
+        self._emit({"state": "stopped"})
 
 
 def check_port_available(host: str, port: int, sock_type: int) -> tuple[bool, Optional[str]]:
@@ -1002,6 +1291,7 @@ def run_doctor(port: int, device: str, serial: Optional[str] = None) -> int:
 
 def run_self_update(url: str = RAW_DESKTOP_SCRIPT_URL) -> int:
     target = Path(__file__).resolve()
+    target_dir = target.parent
     print(f"[Update] Fetching latest PocketCam CLI from {url}...")
     req = urllib.request.Request(url, headers={"User-Agent": "PocketCam-CLI"})
     try:
@@ -1026,6 +1316,28 @@ def run_self_update(url: str = RAW_DESKTOP_SCRIPT_URL) -> int:
     os.chmod(tmp_path, 0o755)
     os.replace(tmp_path, target)
     print(f"[OK] Updated {target}")
+
+    base_url = url.rsplit("/", 1)[0]
+    for helper_name, must_compile in (
+        ("qr_pure.py", True),
+        ("pocketcam_gui.py", True),
+        ("pocketcam.svg", False),
+    ):
+        helper_url = f"{base_url}/{helper_name}"
+        helper_dest = target_dir / helper_name
+        try:
+            h_req = urllib.request.Request(helper_url, headers={"User-Agent": "PocketCam-CLI"})
+            with urllib.request.urlopen(h_req, timeout=15) as h_resp:
+                helper_content = h_resp.read().decode("utf-8")
+            if must_compile:
+                compile(helper_content, str(helper_dest), "exec")
+            helper_tmp = helper_dest.with_suffix(helper_dest.suffix + ".tmp")
+            helper_tmp.write_text(helper_content, encoding="utf-8")
+            os.replace(helper_tmp, helper_dest)
+            print(f"[OK] Updated {helper_dest}")
+        except (OSError, urllib.error.URLError, SyntaxError, UnicodeDecodeError):
+            pass
+
     return 0
 
 
@@ -1123,6 +1435,7 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
         epilog=(
             "Commands:\n"
             "  pocketcam               Start daemon (auto USB + Wi-Fi)\n"
+            "  pocketcam --gui         Open PocketCam desktop window with QR pairing\n"
             "  pocketcam --preview     Start daemon and open ffplay preview\n"
             "  pocketcam doctor        Check ffmpeg, v4l2loopback, adb, and ports\n"
             "  pocketcam self-update   Update this Linux CLI from GitHub\n"
@@ -1133,9 +1446,14 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["run", "doctor", "self-update", "update-phone"],
+        choices=["run", "gui", "doctor", "self-update", "update-phone"],
         default="run",
-        help="Optional command: 'run' (default), 'doctor', 'self-update', or 'update-phone'",
+        help="Optional command: 'run' (default), 'gui', 'doctor', 'self-update', or 'update-phone'",
+    )
+    parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="Launch the PocketCam graphical desktop app with QR code pairing",
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="TCP listen port (default: 8080)")
     parser.add_argument(
@@ -1202,6 +1520,17 @@ def parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(argv)
 
+    if args.command == "gui" or args.gui:
+        script_dir = str(Path(__file__).resolve().parent)
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        try:
+            import pocketcam_gui
+        except ImportError as exc:
+            print(f"[!] Desktop GUI module missing ({exc}). Re-run install.sh to install pocketcam_gui.py.", file=sys.stderr)
+            return 1
+        return pocketcam_gui.launch_gui(port=args.port, device=args.device, serial=args.serial)
+
     if args.command == "doctor":
         return run_doctor(port=args.port, device=args.device, serial=args.serial)
     if args.command == "self-update":
@@ -1225,93 +1554,49 @@ def main(argv: Optional[list[str]] = None) -> int:
         ):
             return 1
 
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        server.bind(("0.0.0.0", args.port))
-        server.listen(2)
-        server.settimeout(1.0)
-    except OSError as exc:
-        try:
-            server.close()
-        except OSError:
-            pass
-        print(
-            f"[!] Cannot listen on 0.0.0.0:{args.port} ({exc}). "
-            "Stop any existing PocketCam instance or pass --port <num>.",
-            file=sys.stderr,
-        )
-        return 1
+    ips = get_local_ips()
+    def announce_ready(event: dict[str, object]) -> None:
+        if event.get("state") == "waiting" and not hasattr(announce_ready, "printed"):
+            setattr(announce_ready, "printed", True)
+            print("=== PocketCam Linux Companion Ready ===")
+            if args.output_file:
+                print(f"Output target : {args.output_file}")
+            else:
+                print(f"Webcam device : {args.device}")
+            print(f"Listening on  : 0.0.0.0:{args.port}")
+            if ips:
+                print(f"Wi-Fi connect : {', '.join(f'{ip}:{args.port}' for ip in ips)}")
+            if not args.no_usb and not args.output_file:
+                print(f"USB mode      : auto-watching adb devices (127.0.0.1:{args.port})")
+            if args.preview and not args.output_file:
+                print("Preview mode  : ffplay window opens automatically when stream starts")
+            print("Waiting for PocketCam Android app to connect (Ctrl+C to quit)...")
 
-    preview_player: Optional[PreviewPlayer] = None
-    if args.preview and not args.output_file:
-        preview_player = PreviewPlayer(device=args.device)
-
-    writer = PersistentV4l2Writer(
+    daemon = PocketCamServer(
+        port=args.port,
         device=args.device,
+        rotate_mode=args.rotate,
+        mirror=args.mirror,
         fixed_size=args.size,
         output_file=args.output_file,
-        on_started=(lambda _size: preview_player.schedule_start()) if preview_player else None,
+        enable_usb=not args.no_usb,
+        serial=args.serial,
+        enable_preview=args.preview,
+        on_event=announce_ready,
     )
 
-    usb_watcher: Optional[UsbReverseWatcher] = None
-    if not args.no_usb and not args.output_file:
-        usb_watcher = UsbReverseWatcher(port=args.port, serial=args.serial)
-        usb_watcher.start()
-
-    discovery_thread = UdpDiscoveryResponder(tcp_port=args.port)
-    discovery_thread.start()
-
-    avahi = AvahiAdvertiser(port=args.port)
-    avahi.start()
-
-    stop_requested = False
-
     def handle_signal(_sig: int, _frame: object) -> None:
-        nonlocal stop_requested
-        stop_requested = True
+        daemon.stop()
 
     signal.signal(signal.SIGINT, handle_signal)
     signal.signal(signal.SIGTERM, handle_signal)
 
-    ips = get_local_ips()
-    print("=== PocketCam Linux Companion Ready ===")
-    if args.output_file:
-        print(f"Output target : {args.output_file}")
-    else:
-        print(f"Webcam device : {args.device}")
-    print(f"Listening on  : 0.0.0.0:{args.port}")
-    if ips:
-        print(f"Wi-Fi connect : {', '.join(f'{ip}:{args.port}' for ip in ips)}")
-    if not args.no_usb and not args.output_file:
-        print(f"USB mode      : auto-watching adb devices (127.0.0.1:{args.port})")
-    if preview_player is not None:
-        print("Preview mode  : ffplay window opens automatically when stream starts")
-    print("Waiting for PocketCam Android app to connect (Ctrl+C to quit)...")
+    ok, err = daemon.start(blocking=True)
+    if not ok:
+        print(f"[!] {err}", file=sys.stderr)
+        return 1
 
-    try:
-        while not stop_requested:
-            try:
-                conn, addr = server.accept()
-            except socket.timeout:
-                continue
-            handler = StreamSessionHandler(
-                writer=writer,
-                rotate_mode=args.rotate,
-                mirror=args.mirror,
-            )
-            handler.handle_client(conn, addr)
-    finally:
-        if preview_player is not None:
-            preview_player.close()
-        if usb_watcher is not None:
-            usb_watcher.stop()
-        writer.close()
-        discovery_thread.stop()
-        avahi.stop()
-        server.close()
-        print("\nPocketCam daemon stopped.")
-
+    print("\nPocketCam daemon stopped.")
     return 0
 
 

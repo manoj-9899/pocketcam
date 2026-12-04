@@ -18,3 +18,5 @@ local.properties
 debug.keystore
 *.jks
 *.keystore
+__pycache__/
+*.py[cod]

@@ -80,6 +80,10 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk "dist/PocketCam-${VERSION_TAG}-debug.apk"
           fi
           cp desktop/pocketcam_desktop.py dist/pocketcam_desktop.py
+          cp desktop/pocketcam_gui.py dist/pocketcam_gui.py
+          cp desktop/qr_pure.py dist/qr_pure.py
+          cp desktop/pocketcam.svg dist/pocketcam.svg
+          cp desktop/install.sh dist/install.sh
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -88,3 +92,7 @@ jobs:
           files: |
             dist/*.apk
             dist/pocketcam_desktop.py
+            dist/pocketcam_gui.py
+            dist/qr_pure.py
+            dist/pocketcam.svg
+            dist/install.sh

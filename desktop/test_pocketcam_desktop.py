@@ -11,6 +11,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import qr_pure
 from pocketcam_desktop import (
     DISCOVERY_MAGIC_PREFIX,
     FLAG_CODEC_CONFIG,
@@ -18,10 +19,12 @@ from pocketcam_desktop import (
     FLAG_METADATA,
     HEADER_FORMAT,
     PersistentV4l2Writer,
+    PocketCamServer,
     PreviewPlayer,
     StreamSessionHandler,
     build_decoder_command,
     build_discovery_response,
+    build_pairing_uri,
     build_v4l2_writer_command,
     compute_post_rotation_size,
     detect_distro_install_command,
@@ -215,6 +218,48 @@ class PocketCamDesktopTest(unittest.TestCase):
         self.assertEqual(phone_args.command, "update-phone")
         self.assertEqual(phone_args.apk, "/tmp/test.apk")
 
+        gui_flag_args = parse_args(["--gui"])
+        self.assertTrue(gui_flag_args.gui)
+
+        gui_cmd_args = parse_args(["gui"])
+        self.assertEqual(gui_cmd_args.command, "gui")
+
+    def test_pairing_uri_and_pure_qr_matrix(self) -> None:
+        uri = build_pairing_uri("192.168.1.129", 8080, "manoj-laptop")
+        self.assertEqual(uri, "pocketcam://connect?host=192.168.1.129&port=8080&name=manoj-laptop")
+        matrix = qr_pure.encode_qr_matrix(uri)
+        size = len(matrix)
+        self.assertIn(size, (21, 25, 29, 33, 37, 41, 45, 49))
+        self.assertTrue(all(len(row) == size for row in matrix))
+        self.assertTrue(all(matrix[0][c] for c in range(7)))
+        self.assertTrue(all(matrix[6][c] for c in range(7)))
+        self.assertTrue(matrix[3][3])
+        self.assertTrue(all(not matrix[r][7] for r in range(7)))
+
+    def test_pocketcam_server_emits_waiting_and_stopped_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir_str:
+            out_file = str(Path(tmpdir_str) / "srv_out.yuv")
+            events: list[dict[str, object]] = []
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.bind(("127.0.0.1", 0))
+            free_port = sock.getsockname()[1]
+            sock.close()
+
+            srv = PocketCamServer(
+                port=free_port,
+                output_file=out_file,
+                enable_usb=False,
+                on_event=lambda ev: events.append(ev),
+            )
+            ok, err = srv.start(blocking=False)
+            self.assertTrue(ok, err)
+            self.assertTrue(srv.is_running)
+            srv.stop()
+            self.assertFalse(srv.is_running)
+            states = [e.get("state") for e in events]
+            self.assertIn("waiting", states)
+            self.assertIn("stopped", states)
+
     def test_detect_distro_install_command(self) -> None:
         distro, cmd = detect_distro_install_command('ID=ubuntu\nID_LIKE=debian\n')
         self.assertEqual(distro, "ubuntu")
@@ -286,7 +331,10 @@ class PocketCamDesktopTest(unittest.TestCase):
             stderr_buf = io.StringIO()
             try:
                 with (
-                    patch("pocketcam_desktop.shutil.which", return_value="/usr/bin/ffmpeg"),
+                    patch(
+                        "pocketcam_desktop.shutil.which",
+                        side_effect=lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None,
+                    ),
                     redirect_stderr(stderr_buf),
                 ):
                     code = main(["--port", str(busy_port), "--output-file", out_file])

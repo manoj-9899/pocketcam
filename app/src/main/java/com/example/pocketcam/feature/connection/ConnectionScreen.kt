@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Cable
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -97,6 +98,7 @@ fun ConnectionScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var hostAddressInput by remember { mutableStateOf("") }
+    var isQrScannerOpen by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -265,6 +267,17 @@ fun ConnectionScreen(
                             }
                         }
                     },
+                    onScanQrClicked = {
+                        if (isStreaming) {
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("Stop active stream before scanning a new QR.")
+                            }
+                        } else {
+                            runWithCameraPermission {
+                                isQrScannerOpen = true
+                            }
+                        }
+                    },
                     onCopyLinuxCommand = { cmd -> copyCommand("Linux setup", cmd) }
                 )
             } else {
@@ -285,6 +298,17 @@ fun ConnectionScreen(
 
             Spacer(modifier = Modifier.height(28.dp))
         }
+    }
+
+    if (isQrScannerOpen) {
+        QrScannerDialog(
+            onEndpointScanned = { endpoint ->
+                isQrScannerOpen = false
+                hostAddressInput = endpoint.hostAndPort
+                viewModel.connectWifi(endpoint.hostAndPort)
+            },
+            onDismiss = { isQrScannerOpen = false }
+        )
     }
 }
 
@@ -623,7 +647,7 @@ fun ConnectionTelemetryCard(
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = "Start pocketcam_desktop.py on Linux, then connect below.",
+                                text = "Open PocketCam Studio on Linux (or run pocketcam), then scan QR or connect below.",
                                 color = colors.inkSecondary,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp,
@@ -680,10 +704,38 @@ fun WifiConnectionSection(
     onHostAddressChange: (String) -> Unit,
     onHostSelected: (DesktopHostDevice) -> Unit,
     onPairClicked: () -> Unit,
+    onScanQrClicked: () -> Unit,
     onCopyLinuxCommand: (String) -> Unit
 ) {
     val colors = PocketCamTheme.colors
     Column {
+        Button(
+            onClick = onScanQrClicked,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.accent,
+                contentColor = colors.onAccent
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("scan_qr_button")
+        ) {
+            Icon(
+                imageVector = Icons.Default.QrCodeScanner,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "Scan Laptop QR Code",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
         Surface(
             color = colors.surface,
             shape = RoundedCornerShape(12.dp),

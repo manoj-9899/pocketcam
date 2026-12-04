@@ -17,8 +17,8 @@ curl -fsSL https://raw.githubusercontent.com/manoj-9899/pocketcam/main/desktop/i
 ```
 
 What this does automatically:
-- Detects your Linux distro and installs `python3`, `ffmpeg`, `v4l2loopback`, and `adb`.
-- Installs the `pocketcam` command into `~/.local/bin/pocketcam`.
+- Detects your Linux distro and installs `python3`, `tkinter`, `ffmpeg`, `v4l2loopback`, and `adb`.
+- Installs the **PocketCam** app icon into your Linux Applications menu **and** the `pocketcam` CLI into `~/.local/bin/pocketcam`.
 
 Verify everything is ready:
 
@@ -52,33 +52,25 @@ Or install system packages manually if you prefer:
      ```
 2. Open **PocketCam** on your phone and grant **Camera** permission.
 
-### 3. Start Streaming
+### 3. Start Streaming (No Terminal Required!)
 
-On your Linux laptop, run:
-
-```bash
-pocketcam
-```
-
-*(Or run `pocketcam --preview` to automatically open a low-latency `ffplay` preview window once video starts.)*
-
-Then connect from the **Connect** tab in the Android app:
-- **USB Mode (Recommended for lowest latency & stability)**:
-  - Plug in your USB cable with **USB Debugging** enabled. `pocketcam` automatically watches ADB and opens the tunnel (`127.0.0.1:8080`) even if you plug in the cable *after* starting `pocketcam`.
-  - Tap **USB (ADB)** → **Connect via USB (127.0.0.1:8080)**.
-- **Wi-Fi Mode**:
-  - Make sure your phone and laptop are on the same Wi-Fi network.
-  - Under **Wi-Fi LAN**, tap your laptop under **Nearby Linux Computers** (or enter `<laptop-ip>:8080`) and tap **Connect & Stream**.
+1. Open **PocketCam** from your Linux Applications menu *(or run `pocketcam --gui` in terminal)*.
+   - The **PocketCam Studio** window opens with a QR pairing code (and auto-detects USB if plugged in).
+   - If `/dev/video20` isn't loaded yet, click **Enable Camera & Start** (or **Make `/dev/video20` Auto-Load on Boot** once so future launches start instantly without a password).
+2. Connect from the **Connect** tab in the Android app:
+   - **Wi-Fi (Easiest)**: Tap **Scan Laptop QR Code** and point your phone at the QR code on your laptop screen. *(Or tap your laptop under **Nearby Linux Computers**.)*
+   - **USB (Lowest latency)**: Plug in your USB cable with **USB Debugging** enabled — PocketCam Studio sets up the tunnel automatically — then tap **USB (ADB) → Connect via USB (127.0.0.1:8080)**.
 
 Select **`PocketCam`** as your camera in Zoom, Google Meet, OBS Studio, Discord, or Chromium.
 
 ---
 
-## Linux CLI Reference
+## Linux Desktop App & CLI Reference
 
 | Command | Description |
 | :--- | :--- |
-| `pocketcam` | Start server (auto-loads `/dev/video20`, auto-watches USB ADB + Wi-Fi discovery) |
+| `pocketcam --gui` | Open **PocketCam Studio** desktop window with QR pairing & live controls |
+| `pocketcam` | Start terminal daemon (auto-loads `/dev/video20`, auto-watches USB ADB + Wi-Fi discovery) |
 | `pocketcam --preview` | Start server and launch a low-latency `ffplay` window once streaming starts |
 | `pocketcam doctor` | Check Python, `ffmpeg`, `ffplay`, `v4l2loopback`, `/dev/video20`, `adb`, and ports |
 | `pocketcam self-update` | Update the `pocketcam` Linux CLI directly from GitHub |
